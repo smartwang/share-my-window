@@ -1,13 +1,30 @@
 import { degradationPreference, serverOrigin } from './core.js';
 const $ = id => document.getElementById(id);
 let busy = false, tabId, currentState = {}, listSignature = '';
+let managedPending = null;
 const statusText = status => ({ starting: '正在准备…', waiting: '等待接收者', connecting: '正在连接…', connected: '已连接', stopping: '正在结束…' })[status] || status;
+const managedStateText = state => ({ created: '正在打开标签页', active: '运行中', attention: '等待重试', failed: '启动失败', releasing: '正在释放' })[state] || state;
 async function request(command, extra = {}) {
   const response = await chrome.runtime.sendMessage({ target: 'worker', command, tabId, ...extra });
   if (!response?.ok) throw new Error(response?.error || '扩展不可用。'); return response.value;
 }
 function render(state) {
   currentState = state; renderSessions(state.sessions || []);
+  const managed = state.managed || {};
+  const jobs = managed.jobs || [];
+  managedPending = jobs.find(job => job.state === 'attention') || null;
+  $('managed-status').textContent = managed.error || (managedPending ? managedPending.error : managed.configured ? '本机托管浏览器已绑定，正在自动接收分配。' : '等待本机服务自动绑定。');
+  $('managed-authorize').hidden = true;
+  $('managed-list').replaceChildren();
+  $('managed-list').hidden = jobs.length === 0;
+  for (const job of jobs) {
+    const row = document.createElement('li');
+    const title = document.createElement('strong'); title.textContent = `任务 ${job.assignmentId.slice(0, 10)}`;
+    const status = document.createElement('span'); status.className = 'muted'; status.textContent = managedStateText(job.state);
+    row.append(title, status);
+    if (job.error) { const error = document.createElement('p'); error.textContent = job.error; row.append(error); }
+    $('managed-list').append(row);
+  }
   $('setup').hidden = state.active; $('session').hidden = !state.active;
   $('start').disabled = busy || state.busy || !Number.isInteger(tabId);
   $('copy').disabled = busy || !state.active || !state.invite;

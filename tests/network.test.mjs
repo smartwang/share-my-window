@@ -12,7 +12,12 @@ import { randomBytes } from 'node:crypto';
 const binary = process.env.SWM_TEST_BINARY || resolve('target/debug/share-my-window' + (process.platform === 'win32' ? '.exe' : ''));
 const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('SWM_')));
 function rejected(extra, pattern) {
-  const result = spawnSync(binary, [], { env: { ...baseEnv, ...extra }, encoding: 'utf8', timeout: 5000, windowsHide: true });
+  const result = spawnSync(binary, [], {
+    env: { ...baseEnv, SWM_NO_ERROR_DIALOG: '1', ...extra },
+    encoding: 'utf8',
+    timeout: 5000,
+    windowsHide: true,
+  });
   assert.ifError(result.error);
   assert.notEqual(result.status, 0, 'unsafe configuration must not start');
   assert.match(result.stderr, pattern);
@@ -60,7 +65,7 @@ test('real wildcard TLS listener validates certificates, serves HTTPS and preser
   }
   const origin = `https://127.0.0.1:${port}`;
   const server = spawn(binary, [], { env: { ...baseEnv, ...(useDefaultBind ? {} : { SWM_BIND: `0.0.0.0:${port}` }), SWM_PUBLIC_ORIGIN: origin,
-    SWM_TLS_CERT: certPath, SWM_TLS_KEY: keyPath, SWM_ADMIN_TOKEN: randomBytes(32).toString('hex') }, windowsHide: true });
+    SWM_DATA_FILE: join(temporary, 'management.json'), SWM_TLS_CERT: certPath, SWM_TLS_KEY: keyPath, SWM_ADMIN_TOKEN: randomBytes(32).toString('hex') }, windowsHide: true });
   const ended = new Promise(resolve => server.once('exit', resolve));
   let output = ''; server.stdout.on('data', data => output += data); server.stderr.on('data', data => output += data);
   t.after(async () => { if (server.exitCode === null) server.kill(); await ended; });
@@ -108,6 +113,8 @@ async function socket(url) {
 }
 
 test('no TLS or public-origin configuration starts real LAN HTTP and WS with approval/auth intact', async t => {
+  const temporary = mkdtempSync(join(tmpdir(), 'swm-network-'));
+  t.after(() => rmSync(temporary, { recursive: true, force: true }));
   const useDefaultBind = process.env.SWM_TEST_DEFAULT_BIND === '1';
   let port = 18787;
   if (!useDefaultBind) {
@@ -115,7 +122,7 @@ test('no TLS or public-origin configuration starts real LAN HTTP and WS with app
     port = probe.address().port; await new Promise(resolve => probe.close(resolve));
   }
   const admin = randomBytes(32).toString('hex');
-  const server = spawn(binary, [], { env: { ...baseEnv, SWM_ADMIN_TOKEN: admin,
+  const server = spawn(binary, [], { env: { ...baseEnv, SWM_DATA_FILE: join(temporary, 'management.json'), SWM_ADMIN_TOKEN: admin,
     ...(useDefaultBind ? {} : { SWM_BIND: `0.0.0.0:${port}` }) }, windowsHide: true });
   const ended = new Promise(resolve => server.once('exit', resolve));
   let output = ''; server.stdout.on('data', data => output += data); server.stderr.on('data', data => output += data);
@@ -132,7 +139,7 @@ test('no TLS or public-origin configuration starts real LAN HTTP and WS with app
   assert.equal(new URL(origin).port, String(port));
   assert.ok(!['127.0.0.1', '0.0.0.0', 'localhost'].includes(new URL(origin).hostname));
   assert.match(output, /WARNING: HTTP listener/);
-  assert.match(output, /auto-detected system route/);
+  assert.match(output, /auto-detected (system route|LAN adapter)/);
   assert.equal((await request(origin, '/api/rooms', undefined, {}, 'POST')).status, 401);
   assert.equal((await request(origin, '/health', undefined, { Host: 'attacker.invalid' })).status, 403);
   assert.equal((await request(origin, '/api/rooms', undefined, { Origin: 'http://attacker.invalid', Authorization: `Bearer ${admin}` }, 'POST')).status, 403);

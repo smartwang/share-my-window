@@ -1,30 +1,56 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>Share My Window</title><link rel="stylesheet" href="popup.css"></head>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Share My Window</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
 <body>
-<header><span class="eyebrow">SHARE MY WINDOW</span><h1>分享当前标签页</h1><p id="current-tab" class="muted"></p></header>
-<section id="setup">
-<label>配对服务<input id="server" type="url" placeholder="http://192.168.1.20:18787" spellcheck="false"></label>
-<label>连接令牌<input id="admin" type="password" autocomplete="off" placeholder="从服务控制台复制"></label>
-<label>视频策略<select id="degradation">
-<option value="balanced">平衡（推荐）</option>
-<option value="maintain-framerate">流畅优先</option>
-<option value="maintain-resolution">清晰优先</option>
-</select></label>
-<button id="start" class="primary">开始分享</button>
-</section>
-<section id="session" hidden>
-<strong id="title"></strong><p id="state" role="status"></p>
-<p id="quality" class="muted"></p><p id="metrics" class="muted"></p>
-<label>分享链接<input id="invite" readonly spellcheck="false"></label>
-<button id="copy" class="primary">复制链接</button>
-<p class="muted">对方打开链接即可操作，点击画面直接输入。</p>
-<p class="muted">图片在分享端本地粘贴，会覆盖本机系统剪贴板。</p>
-<button id="stop" class="danger">结束分享</button>
-</section>
-<section id="sharing" hidden aria-labelledby="sharing-heading">
-<h2 id="sharing-heading">正在分享 <span id="sharing-count">0</span> 个标签页</h2>
-<ul id="sharing-list"></ul>
-<p class="muted">每页独立链接、独立结束；未选择的标签页不会分享。</p>
-</section>
-<p id="message" role="status" aria-live="polite"></p>
-<script type="module" src="popup.js"></script></body></html>
+  <header class="hero">
+    <div class="hero-mark">↗</div>
+    <div><span class="eyebrow">SHARE MY WINDOW</span><h1>主机控制台</h1><p id="current-tab" class="muted"></p></div>
+  </header>
+
+  <section id="managed-card" class="managed-card">
+    <div class="card-heading"><div><span class="section-kicker">MANAGED HOST</span><h2>托管主机</h2></div><span class="host-pulse"></span></div>
+    <p class="muted">服务会在本机自动启动托管浏览器并绑定扩展。分配资源后，这里会自动接收任务，不需要重复授权。</p>
+    <div id="managed-panel" class="managed-status-card">
+      <p id="managed-status" role="status">等待本机服务自动绑定。</p>
+      <button id="managed-authorize" type="button" class="primary" hidden>重试托管任务</button>
+    </div>
+    <ul id="managed-list" class="managed-list" hidden></ul>
+  </section>
+
+  <section id="setup" class="manual-card">
+    <details>
+      <summary><span class="section-kicker">MANUAL SHARE</span>手动分享当前标签页</summary>
+      <label>配对服务<input id="server" type="url" placeholder="http://192.168.1.20:18787" spellcheck="false"></label>
+      <label>连接令牌<input id="admin" type="password" autocomplete="off" placeholder="从服务控制台复制"></label>
+      <label>视频策略<select id="degradation">
+        <option value="balanced">平衡（推荐）</option>
+        <option value="maintain-framerate">流畅优先</option>
+        <option value="maintain-resolution">清晰优先</option>
+      </select></label>
+      <button id="start" class="primary cta">开始分享 <span>→</span></button>
+    </details>
+  </section>
+
+  <section id="session" hidden>
+    <div class="session-head"><div><span class="section-kicker">MANUAL SESSION</span><strong id="title"></strong></div><span class="live-dot" aria-label="分享中"></span></div>
+    <p id="state" role="status"></p><p id="quality" class="muted"></p><p id="metrics" class="muted"></p>
+    <label>分享链接<input id="invite" readonly spellcheck="false"></label>
+    <button id="copy" class="primary cta">复制链接 <span>↗</span></button>
+    <p class="muted">对方打开链接即可操作，点击画面直接输入。</p>
+    <p class="muted">图片在分享端本地粘贴，会覆盖本机系统剪贴板。</p>
+    <button id="stop" class="danger">结束分享</button>
+  </section>
+
+  <section id="sharing" hidden aria-labelledby="sharing-heading">
+    <h2 id="sharing-heading">正在分享 <span id="sharing-count">0</span> 个标签页</h2>
+    <ul id="sharing-list"></ul>
+    <p class="muted">每页独立链接、独立结束；未选择的标签页不会分享。</p>
+  </section>
+  <p id="message" role="status" aria-live="polite"></p>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

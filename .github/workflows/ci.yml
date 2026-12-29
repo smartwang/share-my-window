@@ -35,3 +35,5 @@ jobs:
           rustup component add rustfmt clippy
       - name: Verify source and regression tests
         run: node scripts/verify.mjs
+      - name: Build Windows release bundle
+        run: npm run package:windows

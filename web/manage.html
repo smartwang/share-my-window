@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>管理控制台 · Share My Window</title>
+  <link rel="stylesheet" href="/manage.css">
+</head>
+<body>
+  <div id="notice" class="toast" role="status" aria-live="polite" hidden>
+    <span id="notice-text"></span>
+    <button id="notice-close" type="button" class="toast-close" aria-label="关闭提示">×</button>
+  </div>
+
+  <main class="shell">
+    <section id="login-view" class="login-wrap">
+      <div class="login card">
+        <a class="brand login-brand" href="/"><img class="brand-mark" src="/icon.svg" alt=""><span><strong>Share My Window</strong><small>托管浏览器控制台</small></span></a>
+        <div class="overline">ACCESS WORKSPACE</div>
+        <h1>选好浏览器，<br>把网址交给用户。</h1>
+        <p id="secure-help" class="muted">统一托管本机浏览器与 AntBrowser 环境，集中配置网址、批量分发访问链接并实时监控会话。</p>
+        <p id="debug-help" class="muted" hidden>当前为本机调试模式，无需输入管理员令牌。</p>
+        <div class="mode-tabs"><button type="button" data-mode="admin" class="selected">管理员</button><button type="button" data-mode="user">用户</button></div>
+        <form id="login-form">
+          <label>访问令牌<input id="token" type="password" autocomplete="off" placeholder="输入管理员或用户密钥" required></label>
+          <button class="button primary wide">进入控制台 →</button>
+        </form>
+        <p id="login-error" class="inline-error" role="alert" hidden></p>
+      </div>
+    </section>
+
+    <section id="app-view" hidden>
+      <div id="admin-panel" class="console-shell" hidden>
+        <aside class="sidebar">
+          <div class="sidebar-top">
+            <a class="brand" href="/"><img class="brand-mark" src="/icon.svg" alt=""><span><strong>Share My Window</strong><small>管理控制台</small></span></a>
+            <button type="button" id="open-discover-side" class="button primary small wide add-browser-btn">＋ 接入浏览器 / Ant</button>
+          </div>
+          <nav class="workspace-tabs" aria-label="管理页面">
+            <button type="button" data-tab="browsers" class="selected" aria-current="page">
+              <span class="nav-label"><span class="nav-dot"></span>浏览器与网址</span>
+              <span id="badge-browsers" class="nav-badge">0</span>
+            </button>
+            <button type="button" data-tab="sessions">
+              <span class="nav-label"><span class="nav-dot"></span>实时会话</span>
+              <span id="badge-sessions" class="nav-badge">0</span>
+            </button>
+            <button type="button" data-tab="grants">
+              <span class="nav-label"><span class="nav-dot"></span>分配与链接</span>
+              <span id="badge-grants" class="nav-badge">0</span>
+            </button>
+            <button type="button" data-tab="users">
+              <span class="nav-label"><span class="nav-dot"></span>用户管理</span>
+              <span id="badge-users" class="nav-badge">0</span>
+            </button>
+          </nav>
+          <div class="sidebar-footer">
+            <div id="debug-toolbar" class="debug-toolbar" hidden>
+              <label>调试用户视角<select id="debug-user"></select></label>
+            </div>
+            <div class="account-row">
+              <span id="who" class="identity"></span>
+              <button type="button" id="logout" class="button quiet small" hidden>退出</button>
+            </div>
+          </div>
+        </aside>
+
+        <div class="console-main">
+          <header class="console-header">
+            <div class="header-copy">
+              <div class="overline" id="page-overline">BROWSERS &amp; SITES</div>
+              <div class="header-title-row">
+                <h1 id="page-title">浏览器与网址</h1>
+                <span id="sync-meta" class="sync-pill">自动同步中</span>
+              </div>
+            </div>
+            <div class="header-actions">
+              <button type="button" id="open-discover" class="button primary small mobile-add-btn">＋ 接入浏览器</button>
+              <button type="button" id="open-create-ant" class="button quiet small">＋ 新建 Ant 实例</button>
+              <button type="button" id="refresh" class="button quiet small">刷新</button>
+            </div>
+          </header>
+
+          <section class="metrics" aria-label="状态概览">
+            <button type="button" class="metric-card" data-jump-tab="browsers">
+              <span class="metric-label">已注册浏览器</span>
+              <div class="metric-value"><strong id="metric-browsers">0</strong><small id="metric-online" class="muted">0 运行中</small></div>
+            </button>
+            <button type="button" class="metric-card" data-jump-tab="sessions">
+              <span class="metric-label">运行中会话</span>
+              <div class="metric-value"><strong id="metric-active">0</strong><small id="metric-issues" class="muted">0 异常</small></div>
+            </button>
+            <button type="button" class="metric-card" data-jump-tab="browsers">
+              <span class="metric-label">已配置网址</span>
+              <div class="metric-value"><strong id="metric-sites">0</strong><small id="metric-enabled-sites" class="muted">0 启用</small></div>
+            </button>
+            <button type="button" class="metric-card" data-jump-tab="grants">
+              <span class="metric-label">用户访问链接</span>
+              <div class="metric-value"><strong id="metric-grants">0</strong><small id="metric-users-mini" class="muted">0 位用户</small></div>
+            </button>
+          </section>
+
+          <section id="tab-browsers" class="tab-panel">
+            <div class="browser-layout">
+              <aside class="browser-sidebar card">
+                <div class="section-heading compact">
+                  <div class="title-with-count"><h2>已注册浏览器</h2><span id="browser-count" class="count-chip">0 个</span></div>
+                  <button type="button" id="toggle-browser-bulk" class="button quiet small">清理</button>
+                </div>
+                <div id="browser-bulk-bar" class="bulk-bar" hidden>
+                  <div class="bulk-bar-row">
+                    <button type="button" id="browser-bulk-all" class="link-btn">全选当前</button>
+                    <button type="button" id="browser-bulk-delete" class="button danger small" disabled>删除所选 (0)</button>
+                  </div>
+                  <div class="bulk-bar-row">
+                    <button type="button" id="browser-clean-empty" class="button quiet small">清理空浏览器</button>
+                    <button type="button" id="browser-clean-idle" class="button quiet small">清理离线空闲</button>
+                  </div>
+                </div>
+                <div class="sidebar-tools">
+                  <input id="browser-filter" type="search" placeholder="筛选浏览器名称或环境…" aria-label="筛选浏览器">
+                  <div class="filter-pills" role="group" aria-label="浏览器状态筛选">
+                    <button type="button" class="pill selected" data-browser-scope="all">全部</button>
+                    <button type="button" class="pill" data-browser-scope="online">运行中</button>
+                    <button type="button" class="pill" data-browser-scope="ant">Ant</button>
+                    <button type="button" class="pill" data-browser-scope="local">本地</button>
+                  </div>
+                </div>
+                <div id="browser-list" class="browser-list"></div>
+              </aside>
+
+              <section class="browser-detail card">
+                <div id="browser-empty" class="empty-state">
+                  <span class="empty-mark">↗</span>
+                  <h2>先接入一个浏览器或 Ant 环境</h2>
+                  <p>接入本机 Chrome / Edge 或已有 AntBrowser 环境，或直接新建一个独立 AntBrowser 实例。</p>
+                  <div class="form-actions">
+                    <button type="button" id="empty-open-discover" class="button primary">＋ 接入浏览器 / Ant 环境</button>
+                    <button type="button" id="empty-create-ant" class="button quiet">＋ 新建 Ant 实例</button>
+                  </div>
+                </div>
+
+                <div id="browser-workspace" hidden>
+                  <div class="detail-header">
+                    <div class="detail-title-block">
+                      <div class="title-badges">
+                        <span id="browser-provider-pill" class="provider-pill">本地托管</span>
+                        <span id="browser-status" class="status">按需启动</span>
+                        <span id="browser-heartbeat" class="muted meta-inline"></span>
+                      </div>
+                      <h2 id="browser-name"></h2>
+                      <p id="browser-description" class="muted"></p>
+                    </div>
+                    <div class="detail-actions">
+                      <button type="button" id="delete-selected-browser" class="button danger small">删除浏览器</button>
+                      <button type="button" id="delete-selected-ant-instance" class="button danger small" hidden>删除 Ant 实例</button>
+                    </div>
+                  </div>
+
+                  <details id="browser-settings" class="settings">
+                    <summary>浏览器设置、启动参数与主机密钥</summary>
+                    <div id="browser-settings-content"></div>
+                  </details>
+
+                  <section id="ant-automation-section" class="ant-automation-section" hidden>
+                    <div class="section-heading compact">
+                      <div>
+                        <h3>自动化登录脚本</h3>
+                        <p class="muted">直接绑定 AntBrowser 中已有的自动化脚本，一键在该实例上执行登录并保留会话。</p>
+                      </div>
+                      <div class="toolbar-actions">
+                        <span id="ant-automation-badge" class="count-chip">未绑定</span>
+                        <button type="button" id="refresh-ant-scripts" class="button quiet small">刷新脚本</button>
+                      </div>
+                    </div>
+                    <div id="ant-automation-body"></div>
+                  </section>
+
+                  <section class="current-windows">
+                    <div class="section-heading compact">
+                      <div>
+                        <h3>实时窗口状态</h3>
+                        <p class="muted">托管窗口支持直接定位或关闭；普通窗口仅作为现场参考。</p>
+                      </div>
+                      <span id="window-count" class="count-chip">0 个窗口</span>
+                    </div>
+                    <div id="current-windows" class="window-list"></div>
+                  </section>
+
+                  <section class="sites-section">
+                    <div class="section-heading compact">
+                      <div>
+                        <h3>可分配的网址</h3>
+                        <p class="muted">添加到此浏览器的网址可单条或批量分配给用户。</p>
+                      </div>
+                      <div class="toolbar-actions">
+                        <span id="site-count" class="count-chip">0 个网址</span>
+                        <button type="button" id="clear-disabled-sites" class="button quiet small" hidden>清理停用</button>
+                        <button type="button" id="clear-host-sites" class="button danger small" hidden>清空网址</button>
+                      </div>
+                    </div>
+                    <form id="site-form" class="site-form">
+                      <label>网站名称<input name="name" placeholder="例如：工作台 / 后台" maxlength="80" required></label>
+                      <label>网址<input name="url" type="url" placeholder="https://example.com" required></label>
+                      <label class="capacity-field">并发<input name="capacity" type="number" min="1" max="32" value="1" required></label>
+                      <button class="button primary">添加网址</button>
+                    </form>
+                    <div id="site-list" class="site-list"></div>
+                  </section>
+                </div>
+              </section>
+            </div>
+          </section>
+
+          <section id="tab-sessions" class="tab-panel" hidden>
+            <section class="card section-card">
+              <div class="section-heading compact">
+                <div>
+                  <h2>当前运行中会话</h2>
+                  <p class="muted">正在使用或启动中的托管窗口；支持定位窗口、直接打开或关闭会话。</p>
+                </div>
+                <div class="toolbar-actions">
+                  <span id="active-session-count" class="count-chip">0 个运行中</span>
+                  <button type="button" id="release-all-sessions" class="button danger small" disabled>关闭全部运行中</button>
+                </div>
+              </div>
+              <div id="active-sessions-list" class="assignment-list"></div>
+            </section>
+
+            <section class="card section-card">
+              <div class="section-heading compact">
+                <div>
+                  <h2>历史日志</h2>
+                  <p class="muted">已关闭和历史失败记录默认折叠为紧凑列表（每次显示 20 条）；删除浏览器、网址或用户时会自动清理关联日志。</p>
+                </div>
+                <div class="toolbar-actions">
+                  <button type="button" id="prune-failed-sessions" class="button quiet small" disabled>清空失败记录</button>
+                  <button type="button" id="prune-history-sessions" class="button danger small" disabled>清空全部历史</button>
+                </div>
+              </div>
+              <div class="filter-bar">
+                <div class="filter-pills" role="group" aria-label="历史状态筛选">
+                  <button type="button" class="pill selected" data-session-filter="all">全部历史 <span id="session-count-all">0</span></button>
+                  <button type="button" class="pill" data-session-filter="failed">失败 <span id="session-count-failed">0</span></button>
+                  <button type="button" class="pill" data-session-filter="released">已关闭 <span id="session-count-released">0</span></button>
+                </div>
+                <div class="filter-right">
+                  <input id="session-search" type="search" placeholder="搜索用户、浏览器、网址或报错…" aria-label="搜索历史日志">
+                  <span id="assignment-count" class="count-chip">0 条</span>
+                </div>
+              </div>
+              <div id="assignments-list" class="history-table"></div>
+              <div id="history-more-wrap" class="history-more-wrap" hidden>
+                <button type="button" id="history-load-more" class="button quiet small">显示更多</button>
+              </div>
+            </section>
+          </section>
+
+          <section id="tab-grants" class="tab-panel" hidden>
+            <section class="card section-card">
+              <div class="section-heading">
+                <div>
+                  <h2>分配访问权限</h2>
+                  <p class="muted">支持快速单条生成或一次勾选多位用户与多个网址批量分配，链接长期有效。</p>
+                </div>
+                <div class="segmented" role="group" aria-label="分配模式">
+                  <button type="button" class="selected" data-assign-mode="single">单条分配</button>
+                  <button type="button" data-assign-mode="batch">批量分配</button>
+                </div>
+              </div>
+
+              <div id="single-assign-panel">
+                <form id="assign-form" class="assign-form">
+                  <label><span class="field-step">1 · 用户</span><select name="userId" required></select></label>
+                  <label><span class="field-step">2 · 浏览器</span><select name="browserId" required></select></label>
+                  <label><span class="field-step">3 · 网址</span><select name="siteId" required></select></label>
+                  <button class="button primary">分配并生成链接</button>
+                </form>
+                <div id="created-link" class="created-link" hidden>
+                  <strong>分配完成，把这个链接发给用户</strong>
+                  <div class="access-link">
+                    <input id="created-url" readonly aria-label="新生成的访问链接">
+                    <button type="button" class="button primary small" data-copy-value="">复制链接</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="batch-assign-panel" hidden>
+                <form id="batch-assign-form" class="batch-form">
+                  <div class="batch-columns">
+                    <div class="batch-box">
+                      <div class="batch-box-head">
+                        <strong>1 · 选择用户</strong>
+                        <div class="batch-box-actions">
+                          <button type="button" class="link-btn" id="batch-users-all">全选</button>
+                          <button type="button" class="link-btn" id="batch-users-none">清空</button>
+                        </div>
+                      </div>
+                      <input id="batch-user-search" type="search" placeholder="筛选用户…" aria-label="筛选批量分配用户">
+                      <div id="batch-users-list" class="checklist"></div>
+                    </div>
+                    <div class="batch-box">
+                      <div class="batch-box-head">
+                        <strong>2 · 选择网址（仅已启用）</strong>
+                        <div class="batch-box-actions">
+                          <button type="button" class="link-btn" id="batch-sites-all">全选</button>
+                          <button type="button" class="link-btn" id="batch-sites-none">清空</button>
+                        </div>
+                      </div>
+                      <input id="batch-site-search" type="search" placeholder="筛选浏览器或网址…" aria-label="筛选批量分配网址">
+                      <div id="batch-sites-list" class="checklist"></div>
+                    </div>
+                  </div>
+                  <div class="batch-footer">
+                    <span id="batch-summary" class="muted">请选择至少 1 位用户和 1 个网址</span>
+                    <button type="submit" id="batch-submit" class="button primary" disabled>批量分配并生成链接</button>
+                  </div>
+                </form>
+                <div id="batch-result" class="created-link" hidden>
+                  <div class="section-heading compact">
+                    <strong id="batch-result-title">批量分配完成</strong>
+                    <button type="button" id="batch-copy-all" class="button primary small" data-copy-value="">一键复制全部链接</button>
+                  </div>
+                  <div id="batch-result-list" class="batch-result-list"></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="card section-card">
+              <div class="section-heading">
+                <div>
+                  <h2>已分配的访问链接</h2>
+                  <p class="muted">可按用户或浏览器筛选与分组，快速复制或收回权限。</p>
+                </div>
+                <div class="segmented" role="group" aria-label="视图分组">
+                  <button type="button" class="selected" data-grant-group="flat">平铺</button>
+                  <button type="button" data-grant-group="user">按用户</button>
+                  <button type="button" data-grant-group="browser">按浏览器</button>
+                </div>
+              </div>
+              <div class="filter-bar grants-toolbar">
+                <input id="grant-filter" type="search" placeholder="搜索用户、浏览器或网址…" aria-label="搜索访问链接">
+                <select id="grant-user-filter" aria-label="按用户筛选"><option value="">全部用户</option></select>
+                <select id="grant-browser-filter" aria-label="按浏览器筛选"><option value="">全部浏览器</option></select>
+                <button type="button" id="revoke-filtered-grants" class="button danger small" hidden>收回当前列表</button>
+              </div>
+              <div id="grants-list" class="grants-list"></div>
+            </section>
+          </section>
+
+          <section id="tab-users" class="tab-panel" hidden>
+            <section class="card section-card">
+              <div class="section-heading">
+                <div>
+                  <h2>用户管理</h2>
+                  <p class="muted">创建、重命名或清理用户，直接查看与收回名下链接或复制专属后台入口。</p>
+                </div>
+                <div class="toolbar-actions">
+                  <span id="user-count" class="count-chip">0 位</span>
+                  <button type="button" id="cleanup-unassigned-users" class="button quiet small">清理未分配用户</button>
+                  <button type="button" id="toggle-user-bulk" class="button quiet small">批量清理</button>
+                </div>
+              </div>
+              <div id="user-bulk-bar" class="bulk-bar inline-bulk" hidden>
+                <button type="button" id="user-bulk-all" class="link-btn">全选当前</button>
+                <button type="button" id="user-bulk-revoke" class="button quiet small" disabled>收回所选全部链接</button>
+                <button type="button" id="user-bulk-delete" class="button danger small" disabled>删除所选用户 (0)</button>
+              </div>
+              <div class="users-toolbar">
+                <form id="user-form" class="inline-form">
+                  <input name="name" placeholder="输入新用户名称…" maxlength="80" required aria-label="用户名称">
+                  <button class="button primary">创建用户</button>
+                </form>
+                <input id="user-search" type="search" placeholder="搜索用户名称…" aria-label="搜索用户">
+              </div>
+              <div id="users-list" class="users-list"></div>
+            </section>
+          </section>
+        </div>
+      </div>
+
+      <section id="user-panel" class="user-shell" hidden>
+        <header class="topbar user-topbar">
+          <a class="brand" href="/"><img class="brand-mark" src="/icon.svg" alt=""><span><strong>Share My Window</strong><small>我的工作台</small></span></a>
+          <div class="top-actions">
+            <button type="button" id="user-refresh" class="button quiet small">刷新</button>
+            <button type="button" id="user-logout" class="button quiet small">退出</button>
+          </div>
+        </header>
+        <div class="page-heading">
+          <div><div class="overline">MY ACCESS</div><h1 id="user-title">我的访问链接</h1><p class="muted">直接点击卡片即可打开共享页面，无需安装任何插件。</p></div>
+        </div>
+        <div id="available-list" class="user-grants-grid"></div>
+        <section class="card section-card user-sessions-card">
+          <div class="section-heading compact"><h2>我的会话记录</h2></div>
+          <div id="my-assignments" class="assignment-list"></div>
+        </section>
+        <details class="card section-card user-key-card">
+          <summary>我的用户密钥</summary>
+          <div class="key-line"><code id="user-token-value"></code><button type="button" class="button small" id="user-key-copy" data-copy-value="">复制</button></div>
+        </details>
+      </section>
+    </section>
+  </main>
+
+  <dialog id="discover-dialog" class="discover-dialog">
+    <div class="dialog-header">
+      <div>
+        <div class="overline">CONNECT BROWSER</div>
+        <h2>接入浏览器 / AntBrowser 环境</h2>
+        <p class="muted">选择要托管的 Ant 环境或本机已安装的浏览器。接入后即可配置网址并分配给用户。</p>
+      </div>
+      <button type="button" id="close-discover" class="icon-close" aria-label="关闭窗口">×</button>
+    </div>
+    <div class="segmented discover-tabs" role="group" aria-label="接入来源">
+      <button type="button" class="selected" data-discover-tab="ant">AntBrowser 环境</button>
+      <button type="button" data-discover-tab="local">本机检测浏览器</button>
+    </div>
+
+    <section id="discover-ant" class="discover-pane">
+      <div class="filter-bar">
+        <input id="ant-filter" type="search" placeholder="搜索 Ant 环境名称或 ID…" aria-label="搜索 Ant 环境">
+        <div class="filter-pills" role="group" aria-label="Ant 环境筛选">
+          <button type="button" class="pill selected" data-ant-scope="all">全部</button>
+          <button type="button" class="pill" data-ant-scope="running">运行中</button>
+          <button type="button" class="pill" data-ant-scope="unregistered">未接入</button>
+          <button type="button" class="pill" data-ant-scope="registered">已接入</button>
+        </div>
+        <div class="toolbar-actions">
+          <button type="button" id="scan-ant" class="button quiet small">读取环境</button>
+          <button type="button" id="discover-create-ant" class="button primary small">＋ 新建 Ant 实例</button>
+        </div>
+      </div>
+      <p id="ant-status" class="muted status-line" role="status">正在检测 AntBrowser…</p>
+      <div id="ant-list" class="detected-list"></div>
+      <details id="ant-settings" class="settings">
+        <summary>AntBrowser 连接设置</summary>
+        <form id="ant-settings-form" class="settings-form">
+          <label>本机 API 端口<input name="port" type="number" min="1" max="65535" value="19876" required></label>
+          <label>AntBrowser 程序路径<input name="executablePath" placeholder="自动检测安装位置；用于退出后自动启动"></label>
+          <label>API 密钥<input name="apiKey" type="password" autocomplete="off" placeholder="未启用认证可留空；留空保留已存密钥"></label>
+          <label class="toggle"><input name="clearApiKey" type="checkbox">清除已保存的 API 密钥</label>
+          <button class="button primary small">保存并读取环境</button>
+        </form>
+      </details>
+    </section>
+
+    <section id="discover-local" class="discover-pane" hidden>
+      <div class="section-heading compact">
+        <p id="discovery-status" class="muted status-line" role="status">正在读取浏览器安装信息…</p>
+        <button type="button" id="scan-browsers" class="button quiet small">重新检测</button>
+      </div>
+      <div id="detected-list" class="detected-list"></div>
+    </section>
+  </dialog>
+
+  <dialog id="register-dialog">
+    <form id="register-form">
+      <div class="overline">REGISTER BROWSER</div>
+      <h2 id="register-title">注册浏览器</h2>
+      <p id="register-program" class="muted"></p>
+      <input name="candidateId" type="hidden">
+      <input name="profileId" type="hidden">
+      <label>注册名称<input name="name" maxlength="80" required placeholder="例如：客服 Chrome"></label>
+      <p id="register-help" class="muted">会自动配置扩展并保存独立的登录目录。目标网站需要在此配置中首次登录。</p>
+      <p id="register-error" class="inline-error" role="alert" hidden></p>
+      <div class="form-actions">
+        <button type="button" class="button quiet" id="cancel-register">取消</button>
+        <button class="button primary">确认接入</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="create-ant-dialog" class="create-ant-dialog">
+    <div class="dialog-header">
+      <div>
+        <div class="overline">NEW ANT INSTANCE</div>
+        <h2>新建 AntBrowser 实例</h2>
+        <p class="muted">直接调用本机 AntBrowser 创建独立指纹环境，默认自动接入控制台并立即配置网址。</p>
+      </div>
+      <button type="button" id="close-create-ant" class="icon-close" aria-label="关闭窗口">×</button>
+    </div>
+    <form id="create-ant-form">
+      <div class="create-ant-grid">
+        <label>实例名称
+          <input name="profileName" maxlength="80" required placeholder="例如：美区店铺-01">
+        </label>
+        <label>代理来源
+          <select name="proxyMode" id="ant-proxy-mode">
+            <option value="pool" selected>从 Ant 代理池选择</option>
+            <option value="direct">直连（不走代理）</option>
+            <option value="custom">自定义代理地址</option>
+          </select>
+        </label>
+      </div>
+
+      <div id="ant-proxy-pool-wrap">
+        <label id="ant-proxy-select-wrap">Ant 代理池节点
+          <select name="proxyId" id="ant-proxy-select"></select>
+        </label>
+        <label id="ant-proxy-manual-wrap" hidden>代理池 ID（未读取到本机代理池时可手动填写）
+          <input name="manualProxyId" maxlength="128" placeholder="例如：proxy-us-01">
+        </label>
+      </div>
+
+      <div id="ant-proxy-custom-wrap" hidden>
+        <label>自定义代理地址
+          <input name="proxyConfig" maxlength="2048" autocomplete="off" placeholder="例如：http://127.0.0.1:7890 或 socks5://user:pass@host:port">
+        </label>
+        <p class="muted field-hint">代理地址仅透传给本机 AntBrowser，不会保存在本控制台或日志中。</p>
+      </div>
+
+      <div class="create-ant-register-box">
+        <label class="toggle">
+          <input name="register" id="ant-create-register" type="checkbox" checked>
+          创建后立即接入本控制台（可直接添加网址并分配给用户）
+        </label>
+        <div id="ant-register-name-wrap">
+          <label>控制台显示名称（选填）
+            <input name="registerName" id="ant-register-name" maxlength="80" placeholder="留空默认使用「Ant · 实例名称」">
+          </label>
+        </div>
+      </div>
+
+      <details id="create-ant-advanced" class="settings">
+        <summary>高级配置（默认：Chrome · Windows · en-US · 新加坡 · 8 核 · 1440×900 · 独立指纹种子）</summary>
+        <p id="ant-options-status" class="muted status-line"></p>
+        <div class="edit-form">
+          <label>实例分组
+            <select name="groupId" id="ant-group-select">
+              <option value="">未分组</option>
+            </select>
+          </label>
+          <label>浏览器内核
+            <select name="coreId" id="ant-core-select">
+              <option value="">跟随 Ant 默认内核</option>
+            </select>
+          </label>
+          <label>标签（逗号分隔）
+            <input name="tags" maxlength="200" placeholder="例如：电商, 新加坡">
+          </label>
+          <label>关键字（逗号分隔）
+            <input name="keywords" maxlength="200" placeholder="例如：buyer-01, checkout">
+          </label>
+          <label>自定义启动码（选填）
+            <input name="launchCode" maxlength="32" placeholder="留空自动生成（4-32位字母/数字/_/-）">
+          </label>
+          <label>历史标签恢复
+            <select name="restoreLastSession">
+              <option value="">跟随 Ant 默认</option>
+              <option value="enabled">开启：恢复历史标签</option>
+              <option value="disabled" selected>关闭：不恢复历史标签（推荐）</option>
+            </select>
+          </label>
+          <label>最大内存 MB（0 不限制）
+            <input name="memoryLimitMb" type="number" min="0" max="65536" step="128" value="0">
+          </label>
+          <label>指纹种子（留空自动随机）
+            <input name="fpSeed" id="ant-fp-seed" inputmode="numeric" maxlength="16" placeholder="自动随机生成独立指纹">
+          </label>
+          <label>指纹品牌
+            <select name="fpBrand">
+              <option value="">跟随 Ant 默认</option>
+              <option value="Chrome" selected>Chrome</option>
+              <option value="Edge">Edge</option>
+              <option value="Opera">Opera</option>
+              <option value="Vivaldi">Vivaldi</option>
+            </select>
+          </label>
+          <label>模拟平台
+            <select name="fpPlatform">
+              <option value="">跟随 Ant 默认</option>
+              <option value="windows" selected>Windows</option>
+              <option value="macos">macOS</option>
+              <option value="linux">Linux</option>
+            </select>
+          </label>
+          <label>浏览器语言
+            <select name="fpLang">
+              <option value="">跟随 Ant 默认</option>
+              <option value="en-US" selected>English US (en-US)</option>
+              <option value="en-GB">English UK (en-GB)</option>
+              <option value="zh-CN">中文 (zh-CN)</option>
+              <option value="zh-TW">繁體中文 (zh-TW)</option>
+              <option value="ja-JP">日本語 (ja-JP)</option>
+              <option value="ko-KR">한국어 (ko-KR)</option>
+              <option value="de-DE">Deutsch (de-DE)</option>
+              <option value="fr-FR">Français (fr-FR)</option>
+            </select>
+          </label>
+          <label>时区
+            <select name="fpTimezone">
+              <option value="">跟随 Ant 默认</option>
+              <option value="Asia/Singapore" selected>Asia/Singapore (UTC+8)</option>
+              <option value="Asia/Shanghai">Asia/Shanghai (UTC+8)</option>
+              <option value="Asia/Hong_Kong">Asia/Hong_Kong (UTC+8)</option>
+              <option value="Asia/Tokyo">Asia/Tokyo (UTC+9)</option>
+              <option value="America/New_York">America/New_York (UTC-5)</option>
+              <option value="America/Los_Angeles">America/Los_Angeles (UTC-8)</option>
+              <option value="Europe/London">Europe/London (UTC+0)</option>
+              <option value="Europe/Berlin">Europe/Berlin (UTC+1)</option>
+            </select>
+          </label>
+          <label>CPU 核心数
+            <select name="fpHardwareConcurrency">
+              <option value="">跟随 Ant 默认</option>
+              <option value="4">4 核</option>
+              <option value="6">6 核</option>
+              <option value="8" selected>8 核</option>
+              <option value="12">12 核</option>
+              <option value="16">16 核</option>
+            </select>
+          </label>
+          <label>初始窗口分辨率
+            <select name="fpWindowSize">
+              <option value="">跟随 Ant 默认</option>
+              <option value="1280,800">1280 × 800</option>
+              <option value="1366,768">1366 × 768</option>
+              <option value="1440,900" selected>1440 × 900</option>
+              <option value="1600,900">1600 × 900</option>
+              <option value="1920,1080">1920 × 1080</option>
+            </select>
+          </label>
+          <label class="full-span">额外启动参数（每行一个以 -- 开头，选填）
+            <textarea name="launchArgs" rows="2" placeholder="例如：--force-device-scale-factor=1"></textarea>
+          </label>
+        </div>
+      </details>
+
+      <p id="create-ant-error" class="inline-error" role="alert" hidden></p>
+      <div class="form-actions">
+        <button type="button" class="button quiet" id="cancel-create-ant">取消</button>
+        <button type="submit" id="submit-create-ant" class="button primary">创建并接入</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/manage.js"></script>
+</body>
+</html>

@@ -7,6 +7,7 @@ import { dirname, resolve, join, basename } from 'node:path';
 import { parseArgs } from 'node:util';
 import { inspectStaticElf } from './static-elf.mjs';
 import { writeThirdPartyNotices } from './third-party-notices.mjs';
+import { readProjectVersions } from './project-version.mjs';
 const toolingRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { values } = parseArgs({ options: { source: { type: 'string', default: toolingRoot } } });
 const source = resolve(values.source), target = 'x86_64-unknown-linux-musl';
@@ -21,7 +22,9 @@ function run(command, args, capture = false) {
   if (r.error || r.status !== 0) throw new Error(r.error?.message || r.stderr || `${command} failed (${r.status})`);
   return r.stdout?.trim();
 }
-const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
+const versions = readProjectVersions(source);
+const version = versions.serverVersion;
+const extensionVersion = versions.extensionVersion;
 const metadata = JSON.parse(run('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], true));
 if (!metadata.packages.some(p => p.name === 'share-my-window' && p.version === version)) throw new Error('Cargo/package version mismatch');
 if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error('Unsafe package version');
@@ -40,7 +43,7 @@ cpSync(join(toolingRoot, 'docs/LINUX.md'), join(output, 'README.md'));
 cpSync(join(toolingRoot, 'docs/HOST_CLIPBOARD.md'), join(output, 'HOST_CLIPBOARD.md'));
 cpSync(join(toolingRoot, 'docs/licenses/musl-COPYRIGHT.txt'), join(output, 'MUSL-COPYRIGHT.txt'));
 const count = writeThirdPartyNotices(join(output, 'THIRD_PARTY_NOTICES.md'), target);
-const build = { version, commit, dirty, target, ...linkage,
+const build = { version, serverVersion: version, extensionVersion, commit, dirty, target, ...linkage,
   rustc: run('rustc', ['--version'], true), builtAt: new Date().toISOString(),
   toolingCommit: run('git', ['-C', toolingRoot, 'rev-parse', 'HEAD'], true),
   toolingDirty: Boolean(run('git', ['-C', toolingRoot, 'status', '--porcelain'], true)) };
@@ -51,6 +54,6 @@ writeFileSync(join(output, 'SHA256SUMS.txt'), readdirSync(output).sort()
 run('tar', ['-czf', archive, '-C', dirname(output), name]);
 writeFileSync(archive + '.sha256', `${digest(archive)}  ${basename(archive)}\n`);
 if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,
-  `directory=${dirname(output)}\narchive=${archive}\nbinary=${join(output, 'share-my-window')}\ncommit=${commit}\nversion=${version}\n`);
+  `directory=${dirname(output)}\narchive=${archive}\nbinary=${join(output, 'share-my-window')}\ncommit=${commit}\nversion=${version}\nextensionVersion=${extensionVersion}\n`);
 console.log(`Static ELF verified: ${JSON.stringify(linkage)}\nIncluded licenses for ${count} crates.`);
 console.log(`Archive: ${archive}\nSHA256: ${digest(archive)}`);

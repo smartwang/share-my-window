@@ -47,11 +47,23 @@ test('receiver size and DPR preserve CSS layout rather than stretching a fixed v
   const big = deviceMetrics({ width: 7680, height: 4320, dpr: 3 });
   assert.equal(big.width, 7680); assert.ok(big.deviceScaleFactor <= 8192 / 7680);
 });
-test('mouse bursts never prevent a release event from clearing stuck keys', () => {
+test('resize repair is an optional boolean and remains strict', () => {
+  assert.ok(parseInput(envelope({ kind: 'resize', width: 1600, height: 900, dpr: 1, repair: true })));
+  assert.ok(parseInput(envelope({ kind: 'resize', width: 1600, height: 900, dpr: 1, repair: false })));
+  assert.equal(parseInput(envelope({ kind: 'resize', width: 1600, height: 900, dpr: 1, repair: 'yes' })), null);
+});
+test('mouse bursts never prevent a release or visibility event from passing', () => {
   let now = 0; const gate = new InputGate(() => now); gate.setEnabled(true);
   for (let seq = 1; seq <= 1100; seq++) gate.accept(envelope({ seq, kind: 'resize', width: 900, height: 600, dpr: 1 }));
   assert.ok(gate.accept(envelope({ seq: 1200, kind: 'release' })));
-  now += 1000; assert.ok(gate.accept(text(1201)));
+  assert.deepEqual(gate.accept(envelope({ seq: 1201, kind: 'visibility', hidden: true })),
+    envelope({ seq: 1201, kind: 'visibility', hidden: true }));
+  assert.deepEqual(gate.accept(envelope({ seq: 1202, kind: 'visibility', hidden: false })),
+    envelope({ seq: 1202, kind: 'visibility', hidden: false }));
+  assert.equal(parseInput(envelope({ kind: 'visibility', hidden: 'yes' })), null);
+  assert.equal(parseInput(envelope({ kind: 'visibility' })), null);
+  assert.equal(parseInput(envelope({ kind: 'visibility', hidden: true, extra: 1 })), null);
+  now += 1000; assert.ok(gate.accept(text(1203)));
 });
 test('video degradation preference accepts only the three supported WebRTC policies', () => {
   for (const value of ['balanced', 'maintain-framerate', 'maintain-resolution']) assert.equal(degradationPreference(value), value);

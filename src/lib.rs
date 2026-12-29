@@ -7,13 +7,18 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
+
+mod ant_browser;
+mod browsers;
+pub mod management;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -22,6 +27,34 @@ use tokio::sync::{Mutex, Semaphore, mpsc};
 
 const MAX_ROOMS: usize = 32;
 const MAX_MESSAGE: usize = 65_536;
+
+#[derive(Clone, serde::Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ManagedWindow {
+    pub(crate) window_id: u32,
+    pub(crate) tab_id: Option<u32>,
+    #[serde(default)]
+    pub(crate) assignment_id: Option<String>,
+    #[serde(default)]
+    pub(crate) title: String,
+    #[serde(default)]
+    pub(crate) url: String,
+    #[serde(default)]
+    pub(crate) state: String,
+    #[serde(default)]
+    pub(crate) tab_count: usize,
+}
+
+#[derive(Clone)]
+pub(crate) struct ManagedWindowSnapshot {
+    pub(crate) observed_at: u64,
+    pub(crate) windows: Vec<ManagedWindow>,
+}
+
+pub(crate) struct LocalAuthCode {
+    pub(crate) value: String,
+    pub(crate) expires_at: Instant,
+}
 
 pub fn random_token() -> String {
     let mut bytes = [0u8; 32];
@@ -37,7 +70,9 @@ pub struct Config {
     pub public_origin: String,
     pub authority: String,
     pub admin_token: String,
+    pub dev_no_auth: bool,
     pub extension_id: Option<String>,
+    pub browser_data_dir: PathBuf,
     pub ttl: Duration,
 }
 impl Config {
@@ -69,7 +104,9 @@ impl Config {
             public_origin: url.origin().ascii_serialization(),
             authority: url[url::Position::BeforeHost..url::Position::AfterPort].to_string(),
             admin_token: admin,
+            dev_no_auth: false,
             extension_id: None,
+            browser_data_dir: PathBuf::from(".local/managed-browsers"),
             ttl: Duration::ZERO,
         })
     }
@@ -89,19 +126,27 @@ impl Config {
     }
 }
 
-struct Room {
-    host_token: String,
-    viewer_token: String,
-    expires: Option<Instant>,
-    host: Option<mpsc::Sender<Value>>,
-    viewer: Option<mpsc::Sender<Value>>,
-    approved: bool,
+pub(crate) struct Room {
+    pub(crate) host_token: String,
+    pub(crate) viewer_token: String,
+    pub(crate) expires: Option<Instant>,
+    pub(crate) host: Option<mpsc::Sender<Value>>,
+    pub(crate) viewer: Option<mpsc::Sender<Value>>,
+    pub(crate) approved: bool,
+    pub(crate) management_host: Option<String>,
 }
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
-    rooms: Arc<Mutex<HashMap<String, Room>>>,
-    slots: Arc<Semaphore>,
+    pub(crate) rooms: Arc<Mutex<HashMap<String, Room>>>,
+    pub(crate) slots: Arc<Semaphore>,
+    pub management: Arc<Mutex<management::Management>>,
+    pub(crate) local_auth_code: Arc<Mutex<Option<LocalAuthCode>>>,
+    pub(crate) browser_children: Arc<std::sync::Mutex<HashMap<String, std::process::Child>>>,
+    pub(crate) ant_tasks: Arc<std::sync::Mutex<HashMap<String, String>>>,
+    pub(crate) ant_extension_ready: Arc<std::sync::Mutex<HashMap<String, String>>>,
+    pub(crate) ant_automation_running: Arc<std::sync::Mutex<HashSet<String>>>,
+    pub(crate) managed_windows: Arc<std::sync::Mutex<HashMap<String, ManagedWindowSnapshot>>>,
 }
 impl AppState {
     pub fn new(config: Config) -> Self {
@@ -109,14 +154,52 @@ impl AppState {
             config: Arc::new(config),
             rooms: Arc::new(Mutex::new(HashMap::new())),
             slots: Arc::new(Semaphore::new(96)),
+            management: Arc::new(Mutex::new(management::Management::default())),
+            local_auth_code: Arc::new(Mutex::new(None)),
+            browser_children: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            ant_tasks: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            ant_extension_ready: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            ant_automation_running: Arc::new(std::sync::Mutex::new(HashSet::new())),
+            managed_windows: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
     }
-    async fn close_room(&self, id: &str, reason: &str) {
+    pub fn with_management(config: Config, management: management::Management) -> Self {
+        let mut state = Self::new(config);
+        state.management = Arc::new(Mutex::new(management));
+        state
+    }
+    pub async fn issue_local_management_url(&self) -> String {
+        let code = random_token();
+        *self.local_auth_code.lock().await = Some(LocalAuthCode {
+            value: code.clone(),
+            expires_at: Instant::now() + Duration::from_secs(60),
+        });
+        format!("{}/manage#local={code}", self.config.public_origin)
+    }
+    pub async fn active_session_count(&self) -> usize {
+        let managed = self.management.lock().await.active_session_count();
+        let rooms = self.rooms.lock().await.len();
+        managed.max(rooms)
+    }
+    pub(crate) async fn close_room(&self, id: &str, reason: &str) {
         if let Some(room) = self.rooms.lock().await.remove(id) {
             let event = json!({"type":"closed", "reason":reason});
             for peer in [room.host, room.viewer].into_iter().flatten() {
                 let _ = peer.try_send(event.clone());
             }
+        }
+    }
+    pub fn stop_browser_children(&self) {
+        let children = self
+            .browser_children
+            .lock()
+            .map(|mut children| std::mem::take(&mut *children))
+            .unwrap_or_default();
+        for (_, mut child) in children {
+            let _ = child.kill();
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
         }
     }
     async fn disconnect_peer(&self, id: &str, role: Role, own: &mpsc::Sender<Value>, reason: &str) {
@@ -256,7 +339,32 @@ pub fn app(state: AppState) -> Router {
             "/style.css",
             get(|| async { asset("text/css; charset=utf-8", include_str!("../web/style.css")) }),
         )
-        .layer(DefaultBodyLimit::max(1024))
+        .route(
+            "/icon.svg",
+            get(|| async { asset("image/svg+xml; charset=utf-8", include_str!("../web/icon.svg")) }),
+        )
+        .route(
+            "/access/{id}",
+            get(|| async {
+                asset(
+                    "text/html; charset=utf-8",
+                    include_str!("../web/index.html"),
+                )
+            }),
+        )
+        .route(
+            "/access.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../web/access.js"),
+                )
+            }),
+        )
+        // Management snapshots can legitimately contain many tabs and long
+        // URLs. Keep their larger bounded limit local to the management API.
+        .merge(management::routes().layer(DefaultBodyLimit::max(512 * 1024)))
+        .layer(DefaultBodyLimit::max(8192))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             security_headers,
@@ -303,11 +411,11 @@ async fn security_headers(State(state): State<AppState>, request: Request, next:
         headers.insert("vary", HeaderValue::from_static("Origin"));
         headers.insert(
             "access-control-allow-methods",
-            HeaderValue::from_static("GET, POST, DELETE, OPTIONS"),
+            HeaderValue::from_static("GET, POST, PATCH, DELETE, OPTIONS"),
         );
         headers.insert(
             "access-control-allow-headers",
-            HeaderValue::from_static("authorization, content-type"),
+            HeaderValue::from_static("authorization, content-type, x-swm-host-id, x-swm-user-id"),
         );
         headers.insert(
             "access-control-allow-private-network",
@@ -324,7 +432,28 @@ fn bearer(headers: &HeaderMap) -> &str {
         .unwrap_or("")
 }
 async fn create_room(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !matches_secret(bearer(&headers), &state.config.admin_token) {
+    let management_host = {
+        let management = state.management.lock().await;
+        if state.config.dev_no_auth {
+            let host_header = headers
+                .get("x-swm-host-id")
+                .and_then(|value| value.to_str().ok())
+                .filter(|value| !value.trim().is_empty());
+            match host_header {
+                Some(_) => match management.request_host_id(&state.config, &headers) {
+                    Some(id) => Some(id),
+                    None => return StatusCode::UNAUTHORIZED.into_response(),
+                },
+                None => None,
+            }
+        } else {
+            management.host_id(bearer(&headers))
+        }
+    };
+    if !state.config.dev_no_auth
+        && !matches_secret(bearer(&headers), &state.config.admin_token)
+        && management_host.is_none()
+    {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     state.expire_rooms().await;
@@ -353,6 +482,7 @@ async fn create_room(State(state): State<AppState>, headers: HeaderMap) -> Respo
             host: None,
             viewer: None,
             approved: false,
+            management_host,
         },
     );
     (
@@ -437,8 +567,10 @@ async fn send_error(socket: &mut WebSocket, code: &str) {
     let _ = socket.close().await;
 }
 async fn serve_socket(mut socket: WebSocket, state: AppState, origin: Option<String>) {
+    // Do not let unauthenticated sockets occupy an active-room slot for long.
+    // Browser clients send Join immediately after the WebSocket opens.
     let Ok(Some(Ok(Message::Text(first)))) =
-        tokio::time::timeout(Duration::from_secs(5), socket.recv()).await
+        tokio::time::timeout(Duration::from_secs(3), socket.recv()).await
     else {
         return;
     };
@@ -747,6 +879,110 @@ mod tests {
         );
     }
     #[tokio::test]
+    async fn no_auth_manual_room_ignores_an_empty_host_selector() {
+        let mut cfg = config();
+        cfg.dev_no_auth = true;
+        let router = app(AppState::new(cfg));
+        let mut request = req("/api/rooms", None);
+        request
+            .headers_mut()
+            .insert("x-swm-host-id", HeaderValue::from_static(""));
+        assert_eq!(
+            router.oneshot(request).await.unwrap().status(),
+            StatusCode::CREATED
+        );
+    }
+    #[tokio::test]
+    async fn management_poll_accepts_a_large_valid_snapshot() {
+        let mut cfg = config();
+        cfg.dev_no_auth = true;
+        let router = app(AppState::new(cfg));
+        let create = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/manage/hosts")
+            .header("Host", "127.0.0.1:8787")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"poll host"}"#))
+            .unwrap();
+        let created = router.clone().oneshot(create).await.unwrap();
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let host_id: Value =
+            serde_json::from_slice(&created.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        let windows: Vec<_> = (0..3)
+            .map(|window_id| {
+                json!({
+                    "windowId": window_id + 1,
+                    "tabId": window_id + 1,
+                    "assignmentId": null,
+                    "title": "Managed window",
+                    "url": format!("https://example.test/{}", "a".repeat(4000)),
+                    "state": "unmanaged",
+                    "tabCount": 1
+                })
+            })
+            .collect();
+        let body = json!({"windows": windows}).to_string();
+        assert!(body.len() > 8192);
+        let poll = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/manage/hosts/poll")
+            .header("Host", "127.0.0.1:8787")
+            .header("x-swm-host-id", host_id["id"].as_str().unwrap())
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .unwrap();
+        assert_eq!(router.oneshot(poll).await.unwrap().status(), StatusCode::OK);
+    }
+    #[tokio::test]
+    async fn local_management_session_is_single_use() {
+        let state = AppState::new(config());
+        let url = state.issue_local_management_url().await;
+        let code = url.split("#local=").nth(1).unwrap();
+        let router = app(state);
+        let request = || {
+            axum::http::Request::builder()
+                .method("POST")
+                .uri("/api/manage/local-auth")
+                .header("Host", "127.0.0.1:8787")
+                .header("origin", "http://127.0.0.1:8787")
+                .header("content-type", "application/json")
+                .body(Body::from(format!(r#"{{"code":"{code}"}}"#)))
+                .unwrap()
+        };
+        let response = router.clone().oneshot(request()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let value: Value =
+            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(value["token"], "a".repeat(64));
+        assert_eq!(
+            router.oneshot(request()).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    #[tokio::test]
+    async fn expired_local_management_session_is_rejected() {
+        let state = AppState::new(config());
+        *state.local_auth_code.lock().await = Some(LocalAuthCode {
+            value: "expired".into(),
+            expires_at: Instant::now() - Duration::from_secs(1),
+        });
+        let router = app(state);
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/manage/local-auth")
+            .header("Host", "127.0.0.1:8787")
+            .header("origin", "http://127.0.0.1:8787")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"code":"expired"}"#))
+            .unwrap();
+        assert_eq!(
+            router.oneshot(request).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    #[tokio::test]
     async fn hostile_origin_and_rebinding_host_are_rejected() {
         let router = app(AppState::new(config()));
         let mut request = req("/api/rooms", Some(&"a".repeat(64)));
@@ -792,6 +1028,7 @@ mod tests {
                 host: Some(host.clone()),
                 viewer: Some(viewer.clone()),
                 approved: false,
+                management_host: None,
             },
         );
         assert!(

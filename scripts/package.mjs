@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve, join, relative } from 'node:path';
 import { writeThirdPartyNotices } from './third-party-notices.mjs';
+import { readProjectVersions } from './project-version.mjs';
 process.chdir(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
 if (process.platform !== 'win32') throw new Error('This packaging script targets Windows. Build cargo release directly on other platforms.');
 function run(command, args, capture = false) {
@@ -14,7 +15,13 @@ function run(command, args, capture = false) {
 }
 const buildRoot = resolve(process.env.CARGO_TARGET_DIR || 'target');
 run('cargo', ['build', '--release', '--locked']);
-const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
+const versions = readProjectVersions(process.cwd());
+const version = versions.serverVersion;
+const extensionVersion = versions.extensionVersion;
+const metadata = JSON.parse(run('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], true));
+if (!metadata.packages.some(packageInfo => packageInfo.name === 'share-my-window' && packageInfo.version === version)) {
+  throw new Error('Cargo metadata does not match the project version');
+}
 const commit = run('git', ['rev-parse', '--short', 'HEAD'], true);
 const dirty = Boolean(run('git', ['status', '--porcelain'], true));
 const name = `share-my-window-${version}-windows-${process.arch}-${commit}${dirty ? '-working' : ''}`;
@@ -23,6 +30,7 @@ const archive = output + '.zip';
 if (existsSync(output) || existsSync(archive)) throw new Error(`Output already exists; preserve or explicitly remove it before repackaging: ${output}`);
 mkdirSync(output, { recursive: true });
 cpSync(join(buildRoot, 'release', 'share-my-window.exe'), join(output, 'share-my-window.exe'));
+cpSync('assets/share-my-window.ico', join(output, 'share-my-window.ico'));
 cpSync('extension', join(output, 'extension'), { recursive: true });
 cpSync('docs', join(output, 'docs'), { recursive: true });
 for (const file of ['README.md', 'README.en.md', 'LICENSE', 'CONTRIBUTING.md', 'CHANGELOG.md']) cpSync(file, join(output, file));
@@ -49,7 +57,7 @@ writeFileSync(join(output, 'START-HERE.txt'), [
   'WebRTC media uses browser-owned dynamic UDP ports. Portable/fingerprint Chromium on a Windows Public network may also need a separate inbound UDP LocalSubnet rule for the actual browser EXE; see docs/RUNBOOK.md.',
   'Closing the server console ends its sessions. The server itself does not install firewall rules, services or certificates.',
 ].join('\r\n') + '\r\n');
-writeFileSync(join(output, 'BUILD-INFO.json'), JSON.stringify({ version, commit, dirty, platform: process.platform, arch: process.arch, builtAt: new Date().toISOString() }, null, 2));
+writeFileSync(join(output, 'BUILD-INFO.json'), JSON.stringify({ version, serverVersion: version, extensionVersion, commit, dirty, platform: process.platform, arch: process.arch, builtAt: new Date().toISOString() }, null, 2));
 function files(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? files(join(directory, entry.name)) : [join(directory, entry.name)]);
 }

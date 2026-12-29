@@ -7,6 +7,13 @@
 - Remove server-side Windows DIB/OS clipboard code; the retired endpoint returns HTTP 410 with an upgrade hint. New extensions retain compatibility with 0.3.0 signaling.
 - Serialize host image transactions and per-tab input; reject stale receiver/navigation jobs and bound image transfer memory, size and time.
 - Add trusted image/pixel/rich-text regression for background A/B with foreground C and no image HTTP uploads; run Linux browser clipboard checks in Actions.
+- Bound managed assignment and command history, avoid persisting host heartbeats on every poll, and expire stuck release operations.
+- Restrict no-auth debugging to loopback, expire local management codes, bound management request bodies, and allow PATCH in the CORS contract.
+- Add a timeout for the first managed screencast frame and clean up deleted managed browser processes and runtime state.
+- Acknowledge managed capture geometry immediately, detect transposed video frames at the receiver, and retry same-size tab capture a limited number of times.
+- Optimize managed screencast (bounded JPEG + latest-frame pipelining), coalesce wheel bursts, decouple throttled surface inspection, and tune WebRTC encoding policy and static-page canvas keepalive.
+- Redesign the management console with sidebar navigation, live session monitoring, searchable AntBrowser/local discovery, batch grants, grouped link views, user rename, and force/bulk cleanup across browsers, websites, users, and grants.
+- Record independent server and extension versions in build metadata and verify them during source checks and packaging.
 
 
 - Add Linux x86_64 musl server-only packaging with SHA256, embedded assets, source/build identity and dependency notices.

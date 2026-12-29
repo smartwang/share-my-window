@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Share My Window</title>
+  <desc id="desc">A browser window with an arrow pointing out to the upper right</desc>
+  <rect width="256" height="256" rx="62" fill="#10282b"/>
+  <path d="M48 78c0-10 8-18 18-18h102c10 0 18 8 18 18v92c0 10-8 18-18 18H66c-10 0-18-8-18-18V78Z" fill="#b8f4df"/>
+  <path d="M65 94h86v61H65z" fill="#17383b"/>
+  <path d="M65 78h86v16H65z" fill="#8ddfc7"/>
+  <circle cx="75" cy="86" r="4" fill="#17383b"/>
+  <circle cx="89" cy="86" r="4" fill="#17383b"/>
+  <circle cx="103" cy="86" r="4" fill="#17383b"/>
+  <path d="m137 143 57-57m0 0h-27m27 0v27" fill="none" stroke="#d8f36a" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"/>
+  <path d="M137 143h28" fill="none" stroke="#d8f36a" stroke-linecap="round" stroke-width="16"/>
+</svg>

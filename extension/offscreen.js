@@ -1,4 +1,4 @@
-import { captureConstraints, stopCapture } from './capture.js';
+import { captureConstraints, preferredVideoCodecs, stopCapture, videoEncodingPolicy } from './capture.js';
 import { pasteHostImage } from './host-clipboard.js';
 import { receiveClipboard } from './clipboard-transfer.js';
 
@@ -20,8 +20,9 @@ function closePeer(s) {
   if (!s) return;
   s.peerGeneration = (s.peerGeneration || 0) + 1;
   s.clipboardReceiver?.close(); s.clipboardReceiver = null;
-  clearTimeout(s.negotiationTimer); clearTimeout(s.disconnectTimer); clearInterval(s.statsTimer);
-  s.negotiationTimer = null; s.disconnectTimer = null; s.statsTimer = null; s.statsPrevious = null; s.pendingIce = [];
+  clearTimeout(s.negotiationTimer); clearTimeout(s.disconnectTimer); clearInterval(s.statsTimer); clearInterval(s.frameKeepalive);
+  s.negotiationTimer = null; s.disconnectTimer = null; s.statsTimer = null; s.frameKeepalive = null; s.statsPrevious = null; s.pendingIce = [];
+  s.viewerHidden = false; s.connectedAt = 0;
   for (const channel of [s.channel, s.clipboardChannel]) {
     if (!channel) continue;
     channel.onopen = channel.onclose = channel.onerror = channel.onmessage = null;
@@ -38,55 +39,204 @@ function end(s, reason, report = true) {
   s.ended = true;
   if (active.get(s.id) === s) active.delete(s.id);
   closePeer(s); stopCapture(s.media);
+  if (s.frameWriter) void s.frameWriter.abort().catch(() => {});
   clearInterval(s.ping); clearInterval(s.watchdog); clearTimeout(s.expiry);
   if (s.ws?.readyState === WebSocket.OPEN) s.ws.send(JSON.stringify({ type: 'end' }));
   s.ws?.close();
   if (report) void notify(s, 'ended', { reason }).catch(() => {});
 }
+async function createMedia(message, s) {
+  const width = Math.max(16, Math.min(8192, Math.round(message.width || 1280)));
+  const height = Math.max(16, Math.min(8192, Math.round(message.height || 720)));
+  let media;
+  if (message.source === 'debugger') {
+    if (message.captureMode !== 'canvas'
+      && typeof MediaStreamTrackGenerator === 'function'
+      && typeof VideoFrame === 'function') {
+      const track = new MediaStreamTrackGenerator({ kind: 'video' });
+      s.frameWriter = track.writable.getWriter();
+      media = new MediaStream([track]);
+    } else {
+      // Ant Chromium can crash when a generated VideoFrame track is attached
+      // to WebRTC. Canvas capture keeps the same frame-by-frame behavior with
+      // a simpler media path.
+      const canvas = document.createElement('canvas');
+      if (typeof canvas.captureStream !== 'function') throw new Error('当前浏览器不支持托管页面画布捕获。');
+      canvas.width = width; canvas.height = height;
+      s.canvas = canvas; s.context = canvas.getContext('2d', { alpha: false });
+      if (!s.context) throw new Error('无法创建托管页面画布。');
+      media = canvas.captureStream(0);
+    }
+    s.source = 'debugger';
+  } else {
+    media = await navigator.mediaDevices.getUserMedia(captureConstraints(message.streamId, width, height));
+    s.source = 'tab';
+  }
+  s.captureSize = { width, height };
+  const hint = videoEncodingPolicy({ source: s.source, degradationPreference: s.degradationPreference, width, height }).contentHint;
+  for (const track of media.getVideoTracks()) {
+    track.contentHint = hint;
+    track.onended = () => end(s, '标签页捕获已停止。');
+  }
+  return media;
+}
+
+function startWatchdog(s) {
+  clearInterval(s.watchdog);
+  s.watchdog = setInterval(() => {
+    const timeout = setTimeout(() => end(s, '共享控制器失去响应。'), 5000);
+    notify(s, 'heartbeat').then(result => { if (!result?.alive) end(s, '共享控制器已重启，旧授权失效。'); })
+      .catch(() => end(s, '共享控制器不可用。')).finally(() => clearTimeout(timeout));
+  }, 5000);
+}
+
 async function capture(message) {
   if (typeof message.sessionId !== 'string' || !message.sessionId || active.has(message.sessionId)) throw new Error('无效或重复的媒体会话。');
   const allowed = ['balanced', 'maintain-framerate', 'maintain-resolution'];
   if (!allowed.includes(message.degradationPreference)) throw new Error('无效的视频质量策略。');
   const s = { id: message.sessionId, ended: false, gate: { type: 'gate', enabled: false, generation: 0 },
     degradationPreference: message.degradationPreference, peerGeneration: 0, signalChain: Promise.resolve(),
+    viewerHidden: false, connectedAt: 0, lastFrameAt: 0, lastRealFrameAt: 0,
     inflight: 0, rateStart: performance.now(), rateCount: 0 };
   active.set(s.id, s);
   try {
-    const width = Math.max(16, Math.min(8192, Math.round(message.width || 1280)));
-    const height = Math.max(16, Math.min(8192, Math.round(message.height || 720)));
-    const media = await navigator.mediaDevices.getUserMedia(captureConstraints(message.streamId, width, height));
+    const media = await createMedia(message, s);
     if (active.get(s.id) !== s) { media.getTracks().forEach(track => track.stop()); throw new Error('共享已取消。'); }
-    s.media = media; s.captureSize = { width, height };
-    for (const track of media.getVideoTracks()) {
-      track.contentHint = 'detail';
-      track.onended = () => end(s, '标签页捕获已停止。');
-    }
-    s.watchdog = setInterval(() => {
-      const timeout = setTimeout(() => end(s, '共享控制器失去响应。'), 5000);
-      notify(s, 'heartbeat').then(result => { if (!result?.alive) end(s, '共享控制器已重启，旧授权失效。'); })
-        .catch(() => end(s, '共享控制器不可用。')).finally(() => clearTimeout(timeout));
-    }, 5000);
+    s.media = media;
+    startWatchdog(s);
   } catch (error) { end(s, error.message, false); throw error; }
+}
+
+async function replaceCapture(s, message) {
+  if (active.get(s.id) !== s || s.ended || s.source !== 'debugger') throw new Error('托管媒体会话已失效。');
+  const previous = s.media;
+  const previousWriter = s.frameWriter;
+  s.frameWriter = null; s.canvas = null; s.context = null; s.hasFrame = false;
+  const media = await createMedia({ ...message, source: 'debugger', captureMode: 'canvas' }, s);
+  if (active.get(s.id) !== s || s.ended) {
+    media.getTracks().forEach(track => track.stop());
+    throw new Error('共享已取消。');
+  }
+  const track = media.getVideoTracks()[0];
+  if (s.sender && track) await s.sender.replaceTrack(track);
+  s.media = media;
+  const abort = previousWriter?.abort?.();
+  await abort?.catch?.(() => {});
+  previous?.getTracks().forEach(oldTrack => {
+    oldTrack.onended = null;
+    oldTrack.stop();
+  });
+}
+function decodeBase64(data) {
+  if (typeof data !== 'string' || data.length > 16 * 1024 * 1024) throw new Error('托管页面截图无效。');
+  if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(data);
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+function pushCanvasFrame(s) {
+  if (s.source !== 'debugger' || !s.canvas || !s.context || !s.hasFrame || s.ended || active.get(s.id) !== s) return;
+  const track = s.media?.getVideoTracks()?.[0];
+  if (track?.readyState !== 'live') return;
+  // Chromium's canvas.captureStream(0) only emits a frame after a canvas draw
+  // marks the surface dirty; a 1x1 self-blit keeps pixels identical while
+  // letting requestFrame() deliver the cached frame to new or idle peers.
+  if (s.canvas.width > 0 && s.canvas.height > 0) {
+    s.context.drawImage(s.canvas, 0, 0, 1, 1, 0, 0, 1, 1);
+  }
+  track.requestFrame?.();
+}
+async function drawFrame(s, data, mimeType = 'image/jpeg') {
+  if (s.source !== 'debugger' || active.get(s.id) !== s || s.ended) return;
+  const type = mimeType === 'image/png' ? 'image/png' : 'image/jpeg';
+  const bitmap = await createImageBitmap(new Blob([decodeBase64(data)], { type }));
+  try {
+    if (active.get(s.id) !== s || s.ended) return;
+    if (s.frameWriter) {
+      // Deliver pixels directly: invisible offscreen canvases can stop producing
+      // captureStream frames when Chromium suspends their compositor.
+      const frame = new VideoFrame(bitmap, { timestamp: Math.round(performance.now() * 1000) });
+      try { await s.frameWriter.write(frame); } finally { frame.close(); }
+    } else {
+      if (s.canvas.width !== bitmap.width || s.canvas.height !== bitmap.height) {
+        s.canvas.width = bitmap.width; s.canvas.height = bitmap.height;
+      }
+      s.context.drawImage(bitmap, 0, 0, bitmap.width, bitmap.height);
+      const now = performance.now();
+      s.hasFrame = true;
+      s.lastFrameAt = now;
+      s.lastRealFrameAt = now;
+      s.media.getVideoTracks()[0].requestFrame();
+    }
+    if (!s.captureSize || s.captureSize.width !== bitmap.width || s.captureSize.height !== bitmap.height) {
+      s.captureSize = { width: bitmap.width, height: bitmap.height };
+      await applyVideoPreference(s);
+      await notify(s, 'capture-size', s.captureSize);
+    }
+  } finally {
+    bitmap.close();
+  }
 }
 function sendFeedback(s, payload) {
   if (s.channel?.readyState === 'open' && !s.ended) s.channel.send(JSON.stringify(payload));
 }
 async function applyVideoPreference(s) {
   if (!s.sender) return;
+  const policy = videoEncodingPolicy({
+    source: s.source,
+    degradationPreference: s.degradationPreference,
+    width: s.captureSize?.width,
+    height: s.captureSize?.height,
+  });
+  const active = !s.viewerHidden;
   try {
-    const p = s.sender.getParameters(); p.degradationPreference = s.degradationPreference;
+    const p = s.sender.getParameters(); p.degradationPreference = policy.degradationPreference;
     p.encodings ??= [{}];
-    for (const encoding of p.encodings) { encoding.scaleResolutionDownBy = 1; encoding.maxFramerate = 60; }
+    for (const encoding of p.encodings) {
+      encoding.active = active;
+      encoding.scaleResolutionDownBy = policy.scaleResolutionDownBy;
+      encoding.maxFramerate = policy.maxFramerate;
+      encoding.maxBitrate = policy.maxBitrate;
+    }
     await s.sender.setParameters(p);
-  } catch { /* Browser-specific encoder hints must not break the connection. */ }
+  } catch {
+    try {
+      const fallback = s.sender.getParameters(); fallback.degradationPreference = policy.degradationPreference;
+      fallback.encodings ??= [{}];
+      for (const encoding of fallback.encodings) {
+        encoding.active = active;
+        encoding.scaleResolutionDownBy = policy.scaleResolutionDownBy;
+        encoding.maxFramerate = policy.maxFramerate;
+      }
+      await s.sender.setParameters(fallback);
+    } catch { /* Browser-specific encoder hints must not break the connection. */ }
+  }
+}
+async function setVisibility(s, hidden) {
+  const next = Boolean(hidden);
+  if (s.viewerHidden === next) return;
+  s.viewerHidden = next;
+  await applyVideoPreference(s);
+  if (!next) {
+    const now = performance.now();
+    s.connectedAt = now;
+    s.lastFrameAt = now;
+    pushCanvasFrame(s);
+  }
 }
 async function resizeCapture(s, payload) {
   // Navigation callbacks can overlap the input queue. Serialize stream replacement.
   const operation = async () => {
     if (s.ended || active.get(s.id) !== s) return;
     const width = payload.pixelWidth, height = payload.pixelHeight;
+    if (s.source === 'debugger') {
+      s.expectedCaptureSize = { width, height };
+      sendFeedback(s, { ...payload, captureWidth: width, captureHeight: height });
+      return;
+    }
     const track = s.media?.getVideoTracks()[0];
-    if (track?.readyState !== 'live' || s.captureSize?.width !== width || s.captureSize?.height !== height) {
+    if (payload.repair === true || track?.readyState !== 'live' || s.captureSize?.width !== width || s.captureSize?.height !== height) {
       // A tab cannot have two active tabCapture requests. Stop only this source,
       // not the PeerConnection: the receiver retains the last frame while replacing.
       stopCapture(s.media);
@@ -95,7 +245,9 @@ async function resizeCapture(s, payload) {
       const media = await navigator.mediaDevices.getUserMedia(captureConstraints(streamId, width, height));
       if (s.ended || active.get(s.id) !== s) { stopCapture(media); return; }
       const replacement = media.getVideoTracks()[0];
-      replacement.contentHint = 'detail';
+      replacement.contentHint = videoEncodingPolicy({
+        source: s.source, degradationPreference: s.degradationPreference, width, height,
+      }).contentHint;
       replacement.onended = () => end(s, '标签页捕获已停止。');
       try { if (s.sender) await s.sender.replaceTrack(replacement); }
       catch (error) { stopCapture(media); throw error; }
@@ -179,6 +331,15 @@ async function peerLost(s, generation, reason) {
   closePeer(s);
   await notify(s, 'waiting', { reason }).catch(() => end(s, '控制器不可用。'));
 }
+function applyCodecPreference(s) {
+  if (!s.pc || !s.sender || typeof globalThis.RTCRtpSender?.getCapabilities !== 'function') return;
+  try {
+    const transceiver = s.pc.getTransceivers?.().find(item => item.sender === s.sender);
+    if (typeof transceiver?.setCodecPreferences !== 'function') return;
+    const ordered = preferredVideoCodecs(globalThis.RTCRtpSender.getCapabilities('video')?.codecs, s.degradationPreference);
+    if (ordered.length) transceiver.setCodecPreferences(ordered);
+  } catch { /* Browser-specific codec hints must not break negotiation. */ }
+}
 async function startPeer(s) {
   if (active.get(s.id) !== s || s.ended) return;
   closePeer(s);
@@ -193,6 +354,26 @@ async function startPeer(s) {
     if (active.get(s.id) !== s || s.peerGeneration !== generation) return;
     if (pc.connectionState === 'connected') {
       clearTimeout(s.negotiationTimer); clearTimeout(s.disconnectTimer); startStats(s, generation);
+      const now = performance.now();
+      s.connectedAt = now;
+      if (!s.viewerHidden) {
+        s.lastFrameAt = now;
+        pushCanvasFrame(s);
+      }
+      clearInterval(s.frameKeepalive);
+      if (s.source === 'debugger' && s.canvas) {
+        s.frameKeepalive = setInterval(() => {
+          if (active.get(s.id) !== s || s.peerGeneration !== generation || s.ended) return;
+          if (s.viewerHidden || !s.hasFrame) return;
+          const tick = performance.now();
+          const fast = tick - (s.connectedAt || 0) < 3000 || tick - (s.lastRealFrameAt || 0) < 5000;
+          const interval = fast ? 350 : 2000;
+          if (tick - (s.lastFrameAt || 0) >= interval) {
+            s.lastFrameAt = tick;
+            pushCanvasFrame(s);
+          }
+        }, 400);
+      }
       void notify(s, 'connected').catch(() => end(s, '控制器不可用。'));
     } else if (pc.connectionState === 'disconnected') {
       clearTimeout(s.disconnectTimer); s.disconnectTimer = setTimeout(() => void peerLost(s, generation, '连接暂时中断。'), 3000);
@@ -200,6 +381,7 @@ async function startPeer(s) {
   };
   pc.ondatachannel = event => event.channel.close();
   for (const track of s.media.getVideoTracks()) s.sender = pc.addTrack(track, s.media);
+  applyCodecPreference(s);
   const channel = pc.createDataChannel('control', { ordered: true });
   const clipboard = pc.createDataChannel('clipboard', { ordered: true });
   s.channel = channel; s.clipboardChannel = clipboard; setupClipboardChannel(s, clipboard, generation);
@@ -279,8 +461,12 @@ async function handle(message, sender) {
   }
   switch (message.command) {
     case 'clipboard-commit': return commitClipboard(s, message);
+    case 'replace-capture': return replaceCapture(s, message);
     case 'connect': return connect(s, message);
+    case 'frame': return drawFrame(s, message.data, message.mimeType);
+    case 'capture-size': return;
     case 'feedback': sendFeedback(s, message.payload); return;
+    case 'visibility': return setVisibility(s, message.hidden);
     case 'resize': return resizeCapture(s, message.payload);
     case 'gate': s.gate = message.gate; sendGate(s); return;
     case 'stop': end(s, message.reason, false); return;

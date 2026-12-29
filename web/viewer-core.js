@@ -28,6 +28,13 @@ export function wheelPixels(delta, mode, viewportHeight) {
   const pixels = delta * (mode === 1 ? 16 : mode === 2 ? viewportHeight : 1);
   return Math.max(-1500, Math.min(1500, pixels));
 }
+export function videoSizeMismatch(viewport, width, height, tolerance = 0.08) {
+  const expectedWidth = viewport?.pixelWidth || viewport?.captureWidth;
+  const expectedHeight = viewport?.pixelHeight || viewport?.captureHeight;
+  if (![expectedWidth, expectedHeight, width, height].every(Number.isFinite)
+    || expectedWidth <= 0 || expectedHeight <= 0 || width <= 0 || height <= 0) return false;
+  return Math.abs(width / height - expectedWidth / expectedHeight) > tolerance;
+}
 export function validGate(message) {
   return message?.type === 'gate' && typeof message.enabled === 'boolean' && Number.isSafeInteger(message.generation)
     && message.generation >= 0 && (!message.enabled || message.generation > 0)

@@ -44,7 +44,9 @@ export class PageController {
   constructor(send, emit = async () => {}, alive = () => true) {
     this.send = send; this.emit = emit; this.alive = alive;
     this.keys = new Map(); this.buttons = new Set(); this.point = { x: 0, y: 0 };
-    this.viewport = null; this.metricsAt = 0; this.lastSurface = 0; this.resize = null; this.closed = false;
+    this.viewport = null; this.metricsAt = 0; this.lastSurface = -Infinity; this.lastSurfaceStamp = '';
+    this.surfaceTimer = null; this.surfaceInFlight = null; this.surfaceDirty = false; this.surfaceUrgent = false;
+    this.resize = null; this.closed = false;
   }
   async initialize() {
     await this.send('Page.enable');
@@ -58,57 +60,118 @@ export class PageController {
     this.viewport = { width: v.clientWidth, height: v.clientHeight };
     this.metricsAt = performance.now(); return this.viewport;
   }
-  async fit(input, force = false) {
+  async fit(input, force = false, repair = false) {
     if (!force && this.resize && ['width', 'height', 'dpr'].every(k => this.resize[k] === input[k])) return;
     const metrics = deviceMetrics(input);
     await this.send('Emulation.setDeviceMetricsOverride', metrics);
     this.metricsOverridden = true;
     this.viewport = { width: metrics.width, height: metrics.height };
     this.metricsAt = performance.now();
+    this.lastSurfaceStamp = '';
     await this.emit({ type: 'viewport', width: metrics.width, height: metrics.height, dpr: metrics.deviceScaleFactor,
-      pixelWidth: Math.round(metrics.width * metrics.deviceScaleFactor), pixelHeight: Math.round(metrics.height * metrics.deviceScaleFactor) });
+      pixelWidth: Math.round(metrics.width * metrics.deviceScaleFactor), pixelHeight: Math.round(metrics.height * metrics.deviceScaleFactor),
+      ...(repair ? { repair: true } : {}) });
     this.resize = { width: input.width, height: input.height, dpr: input.dpr };
   }
   async dispatch(input) {
     if (this.closed || !this.alive()) return;
     if (input.kind === 'release') return this.release();
-    if (input.kind === 'resize') return this.fit(input);
+    if (input.kind === 'resize') return this.fit(input, input.repair === true, input.repair === true);
     if (input.kind === 'cut') {
-      const surface = await this.surface(true);
+      const surface = await this.surface(true, true);
       if (surface?.selection) {
         await this.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, commands: ['deleteBackward'] });
         await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
       }
-      return this.surface(true);
+      return this.surface(true, true);
     }
-    if ((input.kind === 'pointer' || input.kind === 'wheel') && (!this.viewport || performance.now() - this.metricsAt > 1000)) await this.measure();
+    const metricsTtl = this.metricsOverridden ? 5000 : 1000;
+    if ((input.kind === 'pointer' || input.kind === 'wheel') && (!this.viewport || performance.now() - this.metricsAt > metricsTtl)) await this.measure();
     if (!this.alive()) return;
     const [method, params] = inputCommand(input, this.viewport);
     if (input.kind === 'key') {
       if (input.phase === 'down') this.keys.set(input.code || input.key, input);
       else this.keys.delete(input.code || input.key);
     }
-    if (input.kind === 'pointer') {
+    if (input.kind === 'pointer' || input.kind === 'wheel') {
       this.point = { x: params.x, y: params.y };
-      if (input.phase === 'down') this.buttons.add(input.button);
-      if (input.phase === 'up') this.buttons.delete(input.button);
+      if (input.kind === 'pointer' && input.phase === 'down') this.buttons.add(input.button);
+      if (input.kind === 'pointer' && input.phase === 'up') this.buttons.delete(input.button);
     }
     if (input.kind === 'composition') this.composing = Boolean(input.text);
     if (input.kind === 'text') this.composing = false;
     await this.send(method, params);
-    await this.surface(input.kind !== 'pointer' || input.phase !== 'move');
+    const urgent = (input.kind === 'pointer' && input.phase === 'up')
+      || (input.kind === 'key' && input.phase === 'down' && Boolean(input.modifiers & 14));
+    this.scheduleSurface(urgent);
   }
-  async surface(force = false) {
-    if (this.closed || !this.alive() || !force && performance.now() - this.lastSurface < 90) return;
+  resetSurface() {
+    this.lastSurfaceStamp = '';
+  }
+  scheduleSurface(urgent = false) {
+    if (this.closed || !this.alive()) return;
+    if (this.surfaceInFlight) {
+      this.surfaceDirty = true;
+      if (urgent) this.surfaceUrgent = true;
+      return;
+    }
+    const wait = urgent ? 0 : Math.max(0, 120 - (performance.now() - this.lastSurface));
+    if (wait === 0) {
+      clearTimeout(this.surfaceTimer);
+      this.surfaceTimer = null;
+      void this.runSurface(urgent);
+      return;
+    }
+    if (this.surfaceTimer) return;
+    this.surfaceTimer = setTimeout(() => {
+      this.surfaceTimer = null;
+      if (!this.closed && this.alive()) void this.runSurface(false);
+    }, wait);
+    this.surfaceTimer.unref?.();
+  }
+  async runSurface(urgent = false) {
+    if (this.closed || !this.alive()) return null;
+    if (this.surfaceInFlight) {
+      this.surfaceDirty = true;
+      if (urgent) this.surfaceUrgent = true;
+      return this.surfaceInFlight;
+    }
+    this.surfaceDirty = false;
+    this.surfaceUrgent = false;
+    const task = this.surface(true, urgent).finally(() => {
+      if (this.surfaceInFlight === task) this.surfaceInFlight = null;
+      if (this.surfaceDirty && !this.closed && this.alive()) {
+        const nextUrgent = this.surfaceUrgent;
+        this.surfaceDirty = false;
+        this.surfaceUrgent = false;
+        this.scheduleSurface(nextUrgent);
+      }
+    });
+    this.surfaceInFlight = task;
+    return task;
+  }
+  async surface(force = false, alwaysEmit = false) {
+    if (this.closed || !this.alive() || !force && performance.now() - this.lastSurface < 120) return;
     this.lastSurface = performance.now();
     try {
       const result = await this.send('Runtime.evaluate', { expression: `(${inspectPage.toString()})(${JSON.stringify(this.point)})`, returnByValue: true });
       const value = result.result?.value;
-      if (value && this.alive()) { await this.emit({ type: 'surface', ...value }); return value; }
+      if (value && !this.closed && this.alive()) {
+        const stamp = JSON.stringify(value);
+        if (alwaysEmit || stamp !== this.lastSurfaceStamp) {
+          this.lastSurfaceStamp = stamp;
+          await this.emit({ type: 'surface', ...value });
+        }
+        return value;
+      }
     } catch { /* Navigation can transiently destroy the execution context. */ }
+    finally {
+      this.lastSurface = performance.now();
+    }
   }
   async navigated() {
     this.viewport = null;
+    this.lastSurfaceStamp = '';
     if (this.resize) await this.fit(this.resize, true).catch(() => {});
   }
   async paste(validate = () => {}) {
@@ -117,9 +180,10 @@ export class PageController {
     const base = { key: 'v', code: 'KeyV', windowsVirtualKeyCode: 86, modifiers: 2 };
     await this.send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, commands: ['Paste'] });
     await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
-    await this.surface(true);
+    this.scheduleSurface(true);
   }
   async release() {
+    this.lastSurfaceStamp = '';
     for (const input of this.keys.values()) {
       const [method, params] = inputCommand({ ...input, phase: 'up', repeat: false, modifiers: 0 });
       await this.send(method, params).catch(() => {});
@@ -134,7 +198,12 @@ export class PageController {
   }
   async close() {
     if (this.closed) return;
-    this.closed = true; await this.release();
+    this.closed = true;
+    clearTimeout(this.surfaceTimer);
+    this.surfaceTimer = null;
+    this.surfaceDirty = false;
+    this.surfaceUrgent = false;
+    await this.release();
     if (this.resize || this.metricsOverridden) await this.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
     await this.send('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {});
     await this.send('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {});

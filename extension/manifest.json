@@ -1,11 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Share My Window - Original Tab",
-  "version": "0.4.0",
+  "version": "0.4.6",
   "description": "Share existing tabs independently. Each tab has its own link, direct input and receiver-sized rendering.",
   "minimum_chrome_version": "120",
   "permissions": [
     "activeTab",
+    "tabs",
+    "alarms",
     "tabCapture",
     "debugger",
     "offscreen",

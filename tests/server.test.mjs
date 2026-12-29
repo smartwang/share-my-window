@@ -2,11 +2,13 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { resolve } from 'node:path';
+import { resolve, join } from 'node:path';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const admin = 'test-only-owner-token-'.repeat(4);
-let child, origin, wsUrl;
+let child, origin, wsUrl, dataDir;
 const sockets = new Set();
 before(async () => {
   const probe = createServer();
@@ -16,7 +18,8 @@ before(async () => {
   origin = `http://127.0.0.1:${port}`;
   wsUrl = `ws://127.0.0.1:${port}/ws`;
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('SWM_')));
-  Object.assign(env, { SWM_ADMIN_TOKEN: admin, SWM_BIND: `127.0.0.1:${port}`, SWM_PUBLIC_ORIGIN: origin });
+  dataDir = await mkdtemp(join(tmpdir(), 'swm-server-test-'));
+  Object.assign(env, { SWM_DATA_FILE: join(dataDir, 'management.json'), SWM_ADMIN_TOKEN: admin, SWM_BIND: `127.0.0.1:${port}`, SWM_PUBLIC_ORIGIN: origin });
   child = spawn(process.env.SWM_TEST_SERVER || resolve('target/debug/share-my-window' + (process.platform === 'win32' ? '.exe' : '')), [], { env, stdio: 'pipe' });
   let startup = '';
   child.stderr.on('data', chunk => startup += chunk.toString());
@@ -27,9 +30,12 @@ before(async () => {
   }
   throw new Error(`Server failed to start; run cargo build first. ${startup}`);
 });
-after(() => {
+after(async () => {
   for (const ws of sockets) { try { ws.close(); } catch {} }
-  child?.kill();
+  if (child && child.exitCode === null) {
+    const exited = new Promise(resolve => child.once('exit', resolve)); child.kill(); await exited;
+  }
+  if (dataDir) await rm(dataDir, { recursive: true, force: true });
 });
 async function room() {
   const response = await fetch(origin + '/api/rooms', { method: 'POST', headers: { Authorization: `Bearer ${admin}` } });

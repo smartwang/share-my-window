@@ -75,11 +75,19 @@ export function parseInput(raw) {
       break;
     case 'resize':
       extra = ['width', 'height', 'dpr'];
+      if (message.repair !== undefined) {
+        extra.push('repair');
+        if (typeof message.repair !== 'boolean') return null;
+      }
       if (!integer(message.width, 16, 8192) || !integer(message.height, 16, 8192) || !finite(message.dpr) || message.dpr < 0.5 || message.dpr > 4) return null;
       break;
     case 'dialog':
       extra = ['accept', 'text'];
       if (typeof message.accept !== 'boolean' || !textValue(message.text, 4096)) return null;
+      break;
+    case 'visibility':
+      extra = ['hidden'];
+      if (typeof message.hidden !== 'boolean') return null;
       break;
     case 'release': case 'cut': extra = []; break;
     default: return null;

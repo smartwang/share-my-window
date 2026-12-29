@@ -1,4 +1,7 @@
-use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr};
+
+#[cfg(windows)]
+mod windows;
 
 pub const DEFAULT_BIND: &str = "0.0.0.0:18787";
 
@@ -11,13 +14,14 @@ pub struct NetworkConfig {
 
 // UDP connect selects a local route; no send/send_to is called and no payload is
 // transmitted. Documentation-only destinations avoid depending on a live server.
+#[cfg(not(windows))]
 fn routed_ip(ipv4: bool) -> Option<IpAddr> {
     let (local, destination) = if ipv4 {
         ("0.0.0.0:0", "192.0.2.1:9")
     } else {
         ("[::]:0", "[2001:db8::1]:9")
     };
-    let socket = UdpSocket::bind(local).ok()?;
+    let socket = std::net::UdpSocket::bind(local).ok()?;
     socket.connect(destination).ok()?;
     Some(socket.local_addr().ok()?.ip())
 }
@@ -29,7 +33,11 @@ impl NetworkConfig {
         cert: Option<&str>,
         key: Option<&str>,
     ) -> Result<Self, String> {
-        Self::resolve_with(bind, public_origin, cert, key, routed_ip)
+        #[cfg(windows)]
+        let discover = windows::lan_ip;
+        #[cfg(not(windows))]
+        let discover = routed_ip;
+        Self::resolve_with(bind, public_origin, cert, key, discover)
     }
 
     // Inject discovery: tests need neither a network nor environment mutation.
@@ -72,7 +80,11 @@ impl NetworkConfig {
                     "Cannot determine a LAN address for {bind}. Set SWM_PUBLIC_ORIGIN={scheme}://<LAN-IP-or-name>:{} (or set an explicit SWM_BIND address).", bind.port()))?;
                 (
                     format!("{scheme}://{}", SocketAddr::new(ip, bind.port())),
-                    "auto-detected system route; override with SWM_PUBLIC_ORIGIN if needed",
+                    if cfg!(windows) {
+                        "auto-detected LAN adapter; override with SWM_PUBLIC_ORIGIN if needed"
+                    } else {
+                        "auto-detected system route; override with SWM_PUBLIC_ORIGIN if needed"
+                    },
                 )
             }
             None => (format!("{scheme}://{bind}"), "listener address"),

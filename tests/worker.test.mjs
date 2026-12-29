@@ -2,7 +2,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 const id = 'a'.repeat(32), base = `chrome-extension://${id}/`;
-let listener, lastGate, holdText, holdClipboard, protocol = 2;
+let listener, lastGate, holdText, holdClipboard, holdFrame, protocol = 2;
 const commands = [], events = [], storage = new Map(), listeners = {};
 const tab = { id: 7, title: 'Existing tab', url: 'https://site.test/existing-session' };
 const eventSource = name => ({ addListener: fn => { listeners[name] = fn; } });
@@ -10,6 +10,7 @@ const oldFetch = globalThis.fetch;
 globalThis.chrome = {
   runtime: { id, getURL: p => base + p, getContexts: async () => [], onMessage: { addListener: fn => { listener = fn; } },
     sendMessage: async message => { events.push(message); if (message.command === 'gate') lastGate = message.gate;
+      if (message.command === 'frame' && holdFrame) await holdFrame(message);
       if (message.command === 'clipboard-commit') {
         if (holdClipboard) await holdClipboard();
         return rpc('clipboard-deliver', { jobId: message.jobId, generation: message.generation }, true);
@@ -58,6 +59,10 @@ test('worker automatically enables control, keeps navigation alive and restores 
   await engine('waiting'); assert.equal(lastGate.enabled, false); assert.equal((await rpc('status')).value.status, 'waiting');
   await engine('pending'); await engine('approved'); await engine('connected');
   assert.ok(lastGate.generation > oldGeneration);
+  const surfaceBeforeReconnect = events.filter(e => e.command === 'feedback' && e.payload?.type === 'surface').length;
+  await send({ kind: 'text', text: 'reconnected' }); await delay(150);
+  assert.ok(events.filter(e => e.command === 'feedback' && e.payload?.type === 'surface').length > surfaceBeforeReconnect,
+    'reconnected viewer must receive surface feedback even when cursor and selection are unchanged');
   const beforeStale = commands.length;
   await engine('input', { raw: JSON.stringify({ v: 2, seq: 999, generation: oldGeneration, kind: 'text', text: 'stale' }) }); await delay(5);
   assert.equal(commands.slice(beforeStale).some(([m,p]) => m === 'Input.insertText' && p.text === 'stale'), false);
@@ -85,6 +90,129 @@ test('an old running server produces an actionable version message, not a dead c
   assert.equal(response.ok, false); assert.match(response.error, /服务端版本过旧/);
   assert.equal((await rpc('status')).value.active, false);
   protocol = 2;
+});
+
+test('managed debugger detach recovers the same tab and media session', async () => {
+  const startManaged = rpc('start', {
+    server: 'http://192.168.1.20:18787',
+    managedAssignmentId: 'd'.repeat(64),
+    managedNoAuth: true,
+    managedHostId: 'e'.repeat(64),
+  });
+  await delay(5);
+  listeners.event({ tabId: 7 }, 'Page.screencastFrame', { data: 'aGVsbG8=', sessionId: 'initial' });
+  const started = await startManaged;
+  assert.equal(started.ok, true, started.error);
+  const sessionId = events.findLast(e => e.command === 'capture').sessionId;
+  const startCount = () => commands.filter(([method]) => method === 'Page.startScreencast').length;
+  listeners.detach({ tabId: 7 }, 'target-closed');
+  for (let i = 0; i < 40 && startCount() < 2; i++) await delay(5);
+  assert.equal(startCount(), 2, 'recovery must restart capture on the existing tab');
+  listeners.event({ tabId: 7 }, 'Page.screencastFrame', { data: 'aGVsbG8=', sessionId: 'recovered' });
+  await delay(20);
+  const status = await rpc('status');
+  assert.equal(status.value.active, true);
+  assert.equal(status.value.tabId, 7);
+  assert.equal(events.some(event => event.command === 'stop' && event.sessionId === sessionId), false);
+  await rpc('stop');
+});
+
+test('managed screencast uses bounded JPEG and drops superseded frames while coalescing wheel bursts', async () => {
+  const beforeCommands = commands.length, beforeEvents = events.length;
+  const startManaged = rpc('start', {
+    server: 'http://192.168.1.20:18787',
+    managedAssignmentId: 'f'.repeat(64),
+    managedNoAuth: true,
+    managedHostId: 'e'.repeat(64),
+  });
+  await delay(5);
+  listeners.event({ tabId: 7 }, 'Page.screencastFrame', { data: 'ZnJhbWUtMA==', sessionId: 's0' });
+  const started = await startManaged;
+  assert.equal(started.ok, true, started.error);
+  const managedCapture = events.slice(beforeEvents).find(e => e.command === 'capture');
+  assert.equal(managedCapture.degradationPreference, 'balanced', 'managed sessions must default to balanced degradation');
+  const screencastStart = commands.slice(beforeCommands).find(([m]) => m === 'Page.startScreencast');
+  assert.deepEqual(screencastStart[1], { format: 'jpeg', quality: 92, maxWidth: 3840, maxHeight: 3840, everyNthFrame: 1 });
+  assert.ok(commands.slice(beforeCommands).some(([m]) => m === 'Page.stopScreencast'),
+    'waiting managed session must pause screencast until a viewer connects');
+  const initialFrame = events.slice(beforeEvents).find(e => e.command === 'frame');
+  assert.equal(initialFrame.mimeType, 'image/jpeg');
+
+  const engine = (command, extra = {}) => rpc(command, extra, true);
+  const startsBeforeApprove = commands.filter(([m]) => m === 'Page.startScreencast').length;
+  await engine('approved');
+  assert.equal(commands.filter(([m]) => m === 'Page.startScreencast').length, startsBeforeApprove + 1,
+    'approving a viewer must resume managed screencast');
+
+  let releaseFrame, enteredFrame;
+  const frameInFlight = new Promise(resolve => { enteredFrame = resolve; });
+  holdFrame = message => {
+    if (message.data === 'ZnJhbWUtMQ==') {
+      enteredFrame();
+      return new Promise(resolve => { releaseFrame = resolve; });
+    }
+  };
+  const framesBeforeBurst = events.filter(e => e.command === 'frame').length;
+  const acksBeforeBurst = commands.filter(([m]) => m === 'Page.screencastFrameAck').length;
+  listeners.event({ tabId: 7 }, 'Page.screencastFrame', { data: 'ZnJhbWUtMQ==', sessionId: 's1' });
+  await frameInFlight;
+  listeners.event({ tabId: 7 }, 'Page.screencastFrame', { data: 'ZnJhbWUtMg==', sessionId: 's2' });
+  listeners.event({ tabId: 7 }, 'Page.screencastFrame', { data: 'ZnJhbWUtMw==', sessionId: 's3' });
+  releaseFrame(); holdFrame = null;
+  await delay(20);
+  const sentData = events.filter(e => e.command === 'frame').slice(framesBeforeBurst).map(e => e.data);
+  assert.deepEqual(sentData, ['ZnJhbWUtMQ==', 'ZnJhbWUtMw=='], 'stale intermediate frames must be dropped');
+  const acked = commands.filter(([m]) => m === 'Page.screencastFrameAck').slice(acksBeforeBurst).map(([, p]) => p.sessionId);
+  assert.deepEqual(acked.sort(), ['s1', 's2', 's3'], 'all received frames including dropped ones must be acknowledged');
+
+  let unblock, enteredText;
+  const textBlocked = new Promise(resolve => { enteredText = resolve; });
+  holdText = () => { enteredText(); return new Promise(resolve => { unblock = resolve; }); };
+  const send = (seq, payload) => engine('input', { raw: JSON.stringify({ v: 2, generation: lastGate.generation, seq, ...payload }) });
+  const wheelBefore = commands.filter(([m, p]) => m === 'Input.dispatchMouseEvent' && p?.type === 'mouseWheel').length;
+  await send(1, { kind: 'text', text: 'barrier' });
+  await textBlocked;
+  await send(2, { kind: 'wheel', x: 0.5, y: 0.5, dx: 0, dy: 100, modifiers: 0 });
+  await send(3, { kind: 'wheel', x: 0.5, y: 0.5, dx: 10, dy: 120, modifiers: 0 });
+  await send(4, { kind: 'wheel', x: 0.6, y: 0.4, dx: 5, dy: 80, modifiers: 0 });
+  await send(5, { kind: 'wheel', x: 0.6, y: 0.4, dx: 0, dy: 50, modifiers: 2 });
+  await send(6, { kind: 'wheel', x: 0.6, y: 0.4, dx: 0, dy: 1480, modifiers: 2 });
+  unblock(); holdText = null;
+  await delay(20);
+  const wheels = commands.filter(([m, p]) => m === 'Input.dispatchMouseEvent' && p?.type === 'mouseWheel').slice(wheelBefore).map(([, p]) => p);
+  assert.equal(wheels.length, 3, 'matching wheel deltas coalesce without merging across modifiers or overflow');
+  assert.equal(wheels[0].deltaX, 15);
+  assert.equal(wheels[0].deltaY, 300);
+  assert.equal(wheels[0].modifiers, 0);
+  assert.equal(wheels[1].deltaY, 50);
+  assert.equal(wheels[1].modifiers, 2);
+  assert.equal(wheels[2].deltaY, 1480);
+  assert.equal(wheels[2].modifiers, 2);
+
+  // Viewer visibility toggle pauses and resumes managed screencast without disconnecting
+  const stopsBeforeHide = commands.filter(([m]) => m === 'Page.stopScreencast').length;
+  const startsBeforeHide = commands.filter(([m]) => m === 'Page.startScreencast').length;
+  await send(7, { kind: 'visibility', hidden: true });
+  await delay(20);
+  assert.equal(commands.filter(([m]) => m === 'Page.stopScreencast').length, stopsBeforeHide + 1);
+  assert.equal(events.filter(e => e.command === 'visibility').at(-1)?.hidden, true);
+  const framesWhileHidden = events.filter(e => e.command === 'frame').length;
+  listeners.event({ tabId: 7 }, 'Page.screencastFrame', { data: 'aGlkZGVu', sessionId: 's-hidden' });
+  await delay(10);
+  assert.equal(events.filter(e => e.command === 'frame').length, framesWhileHidden, 'late frames while paused must not be forwarded');
+  assert.ok(commands.some(([m, p]) => m === 'Page.screencastFrameAck' && p?.sessionId === 's-hidden'));
+  await send(8, { kind: 'visibility', hidden: false });
+  await delay(20);
+  assert.equal(events.filter(e => e.command === 'visibility').at(-1)?.hidden, false);
+  assert.equal(commands.filter(([m]) => m === 'Page.startScreencast').length, startsBeforeHide + 1);
+  // Viewer leaving pauses screencast again and clears hidden state for the next viewer
+  await send(9, { kind: 'visibility', hidden: true });
+  await delay(20);
+  const startsBeforeRejoin = commands.filter(([m]) => m === 'Page.startScreencast').length;
+  await engine('waiting');
+  await engine('approved');
+  assert.equal(commands.filter(([m]) => m === 'Page.startScreencast').length, startsBeforeRejoin + 1);
+  await rpc('stop');
 });
 
 test('local clipboard transactions block following input and reject navigation or stale delivery', async () => {

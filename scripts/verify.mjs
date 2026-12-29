@@ -3,7 +3,10 @@ import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
+import { readProjectVersions } from './project-version.mjs';
 process.chdir(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
+const versions = readProjectVersions(process.cwd());
+console.log(`Versions: server ${versions.serverVersion}, extension ${versions.extensionVersion}`);
 function run(command, args) {
   console.log(`\n> ${command} ${args.join(' ')}`);
   const result = spawnSync(command, args, { stdio: 'inherit', windowsHide: true });

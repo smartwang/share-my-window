@@ -42,6 +42,7 @@ test('popup scopes actions to its tab, lists other shares and restores copy butt
   try {
     for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
     await import('../extension/popup.js');
+    assert.equal($('degradation').value, 'balanced', 'default degradation preference must match balanced recommendation');
     assert.equal($('setup').hidden, false, 'B sharing does not replace A setup');
     assert.equal($('sharing-count').textContent, '1');
     assert.equal(sent[0].tabId, 7);

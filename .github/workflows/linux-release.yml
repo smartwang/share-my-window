@@ -41,6 +41,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
           SOURCE_COMMIT: ${{ needs.build.outputs.commit }}
           VERSION: ${{ needs.build.outputs.version }}
+          EXTENSION_VERSION: ${{ needs.build.outputs.extensionVersion }}
         shell: bash
         run: |
           set -euo pipefail
@@ -59,8 +60,8 @@ jobs:
           archive=${archives[0]}
           sha256sum -c "$archive.sha256"
           tar -xOf "$archive" "${archive%.tar.gz}/BUILD-INFO.json" > build.json
-          jq -e --arg commit "$SOURCE_COMMIT" --arg version "$VERSION" \
-            '.commit == $commit and .version == $version and .dirty == false and .toolingDirty == false and .static == true and .target == "x86_64-unknown-linux-musl"' build.json
+          jq -e --arg commit "$SOURCE_COMMIT" --arg version "$VERSION" --arg extensionVersion "$EXTENSION_VERSION" \
+            '.commit == $commit and .version == $version and .serverVersion == $version and .extensionVersion == $extensionVersion and .dirty == false and .toolingDirty == false and .static == true and .target == "x86_64-unknown-linux-musl"' build.json
           for file in "$archive" "$archive.sha256"; do
             expected="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
             count=$(jq --arg name "$file" '[.assets[] | select(.name == $name)] | length' ../release.json)

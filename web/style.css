@@ -1,5 +1,5 @@
 * { box-sizing: border-box; }
-:root { color-scheme: dark; font: 14px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; color: #e8edf5; background: #101621; }
+:root { color-scheme: dark; font: 14px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; color: #edf5f4; background: #09151b; }
 body { margin: 0; }
 button, input, textarea { font: inherit; }
 button { color: inherit; background: #263346; border: 1px solid #41546d; border-radius: 7px; padding: 8px 14px; cursor: pointer; }
@@ -7,17 +7,25 @@ button:hover { background: #354961; }
 input, textarea { background: #192333; color: inherit; border: 1px solid #40526c; border-radius: 6px; padding: 10px; }
 [hidden] { display: none !important; }
 body.receiver { width: 100vw; height: 100dvh; overflow: hidden; }
-.receiver #stage { position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden; background: #101621; }
+.receiver #stage { position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden; background: radial-gradient(circle at 50% 0%, #16383b, #09151b 55%); }
 #video { display: block; width: 100%; height: 100%; object-fit: contain; touch-action: none; outline: none; }
 #keyboard-sink { position: fixed; left: 0; top: 0; width: 2px; height: 24px; padding: 0; margin: 0; border: 0; resize: none; overflow: hidden; opacity: .001; color: transparent; background: transparent; caret-color: transparent; pointer-events: none; font-size: 16px; line-height: 24px; z-index: 2; }
-#placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; text-align: center; background: #101621; }
-#placeholder .mark { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 17px; background: #233c42; color: #91e6d5; font-size: 24px; font-weight: 750; }
-#placeholder p { max-width: min(600px, 85vw); margin: 0; color: #aab8cb; }
+#placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; background: radial-gradient(circle at 50% 35%, #17383b, #09151b 62%); }
+#placeholder .mark { display: block; width: 72px; height: 72px; margin-bottom: 5px; border-radius: 22px; box-shadow: 0 15px 40px #50c9ab3b; animation: breathe 2.4s ease-in-out infinite; }
+#placeholder p { max-width: min(600px, 85vw); margin: 0; color: #aabfbe; }
+#placeholder .placeholder-title { color: #edf5f4; font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
 #join-form { display: grid; gap: 12px; width: min(430px, 85vw); text-align: left; }
-.toolbar { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 12px; align-items: center; padding: 5px 6px 5px 13px; border: 1px solid #44556b88; border-radius: 10px; background: #101827e8; box-shadow: 0 4px 20px #0004; z-index: 4; transition: transform .2s, opacity .2s; white-space: nowrap; }
+.toolbar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 12px; align-items: center; padding: 6px 7px 6px 14px; border: 1px solid #55727799; border-radius: 12px; background: #10232be8; box-shadow: 0 8px 26px #0005; z-index: 4; transition: transform .2s, opacity .2s; white-space: nowrap; }
+.toolbar:not(.tucked) { opacity: 1; }
+#placeholder:not([hidden]) ~ .toolbar { opacity: 0; transform: translate(-50%, -160%); pointer-events: none; }
 .toolbar.tucked { opacity: 0; transform: translate(-50%, -160%); pointer-events: none; }
-.toolbar .brand { color: #91e6d5; font-weight: 750; font-size: 12px; }.toolbar #connection { font-size: 12px; }.toolbar #dimensions { font-size: 11px; color: #a5b6cd; }
+.toolbar .brand { color: #b8f4df; font-weight: 750; font-size: 12px; }.toolbar #connection { font-size: 12px; }.toolbar #dimensions { font-size: 11px; color: #a5b6cd; }
 .toolbar button { border: 0; background: transparent; padding: 2px 9px; font-size: 23px; line-height: 28px; }.toolbar button:hover { background: #36465b; }
 #notice { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 5; padding: 10px 18px; max-width: 90vw; background: #192839ee; border: 1px solid #45607b; border-radius: 10px; }
 dialog { max-width: min(460px, 90vw); color: inherit; background: #172335; border: 1px solid #4f6582; border-radius: 12px; padding: 24px; }dialog::backdrop { background: #0006; }dialog p { white-space: pre-wrap; overflow-wrap: anywhere; }dialog input { width: 100%; }.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+@keyframes breathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.04); } }
 body.fixture main { width: min(920px, 95%); margin: 24px auto; }.fixture .card { background: #192638; border: 1px solid #3f5570; border-radius: 10px; padding: 20px; margin: 16px 0; }.fixture label { display: grid; gap: 8px; }.fixture a { color: #99e8dc; }.fixture canvas { max-width: 100%; }.fixture #editable { min-height: 70px; background: #101621; padding: 10px; }
+#placeholder:not([hidden]) ~ .toolbar { visibility: hidden; }
+#join-form button { background: #b8f4df; color: #123433; font-weight: 700; }
+button:focus-visible, input:focus-visible { outline: 3px solid #b8f4df; outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { #placeholder .mark { animation: none; } .toolbar { transition: none; } }

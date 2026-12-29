@@ -1,21 +1,55 @@
 * { box-sizing: border-box; }
-body { width: 390px; margin: 0; padding: 22px; font: 14px/1.55 system-ui, sans-serif; color: #e8eef8; background: #101828; }
-h1 { font-size: 23px; margin: 4px 0 12px; }
-.eyebrow { color: #7bdcc9; letter-spacing: 2px; font-size: 10px; font-weight: 700; }
-.muted, footer { color: #aab8cc; font-size: 12px; } footer { border-top: 1px solid #334155; padding-top: 12px; margin-top: 20px; }
-label { display: block; margin: 14px 0 8px; font-weight: 600; }
-input, select { display: block; width: 100%; margin-top: 6px; padding: 10px; background: #1e293b; color: inherit; border: 1px solid #475569; border-radius: 7px; }
-button { border: 1px solid #52647c; border-radius: 7px; padding: 9px 13px; background: #25344b; color: inherit; margin: 6px 4px 0 0; cursor: pointer; }
-button.primary { background: #7bdcc9; color: #102a2c; border-color: #7bdcc9; font-weight: 700; }
+:root { color-scheme: dark; font: 14px/1.55 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; color: #edf5f4; background: #0d1720; }
+body { width: 390px; margin: 0; padding: 20px; background: radial-gradient(circle at 100% 0%, #384b26 0, #111612 38%), #111612; }
+h1 { font-size: 23px; letter-spacing: -.03em; margin: 3px 0 5px; }
+h2 { margin: 0; font-size: 18px; letter-spacing: -.04em; }
+.hero { display: flex; align-items: center; gap: 13px; margin-bottom: 22px; }
+.hero-mark { display: grid; place-items: center; flex: 0 0 42px; height: 42px; border-radius: 14px; background: #d8f36a; color: #172008; font-size: 24px; font-weight: 800; box-shadow: 0 8px 22px #b1d14a33; }
+.eyebrow, .section-kicker { color: #d8f36a; letter-spacing: 2px; font-size: 10px; font-weight: 750; }
+.section-kicker { display: block; margin-bottom: 4px; }
+.muted, footer { color: #aab2a4; font-size: 12px; } footer { border-top: 1px solid #334033; padding-top: 12px; margin-top: 20px; }
+label { display: block; margin: 14px 0 8px; color: #d1d6c7; font-weight: 650; }
+input, select { display: block; width: 100%; margin-top: 6px; padding: 11px 12px; background: #141915; color: inherit; border: 1px solid #4a5644; border-radius: 9px; outline: none; transition: border-color .15s, box-shadow .15s, background .15s; }
+input:focus, select:focus { border-color: #d8f36a; background: #1a2117; box-shadow: 0 0 0 3px #d8f36a22; }
+button { border: 1px solid #56634f; border-radius: 9px; padding: 9px 13px; background: #293128; color: inherit; margin: 6px 4px 0 0; cursor: pointer; transition: transform .15s, background .15s, border-color .15s; }
+button:hover { background: #394433; border-color: #899a72; transform: translateY(-1px); }
+button.primary { background: #d8f36a; color: #172008; border-color: #d8f36a; font-weight: 750; }
 button.danger { display: block; width: 100%; color: #ffb7b7; margin-top: 18px; border-color: #945252; }
 button:disabled { opacity: .45; cursor: wait; } [hidden] { display: none !important; }
 #message { color: #ffd59e; white-space: pre-wrap; } #title, #origin { overflow-wrap: anywhere; }
 #pending { background: #1e293b; padding: 12px; margin-top: 12px; border-radius: 8px; }
 #current-tab { overflow-wrap: anywhere; max-height: 3.1em; overflow: hidden; }
-#sharing { border-top: 1px solid #334155; margin-top: 18px; padding-top: 12px; }
+#setup, #session, .managed-card { padding: 16px; border: 1px solid #364134; border-radius: 16px; background: #171d17dd; box-shadow: 0 12px 34px #0003; }
+.cta { width: 100%; display: flex; align-items: center; justify-content: space-between; margin-top: 17px; padding: 12px 14px; font-size: 14px; }
+details { margin-top: 16px; padding-top: 13px; border-top: 1px solid #344034; }
+summary { color: #c6cfb9; cursor: pointer; font-weight: 650; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+.session-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+#title { display: block; font-size: 17px; }
+.live-dot { width: 10px; height: 10px; margin-top: 5px; border-radius: 50%; background: #83e5a5; box-shadow: 0 0 0 5px #83e5a522; }
+#sharing { border-top: 1px solid #334155; margin-top: 18px; padding-top: 15px; }
 #sharing h2 { font-size: 14px; margin: 0 0 8px; }
 #sharing-list { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; }
-#sharing-list li { margin: 0 0 8px; padding: 10px; background: #1e293b; border-radius: 7px; }
+#sharing-list li { margin: 0 0 8px; padding: 11px; background: #142832; border: 1px solid #2c4b53; border-radius: 10px; }
 #sharing-list strong, #sharing-list span { display: block; overflow-wrap: anywhere; }
 #sharing-list strong { max-height: 3.1em; overflow: hidden; }
 #sharing-list button { font-size: 12px; padding: 5px 10px; }
+button:focus-visible, summary:focus-visible { outline: 3px solid #d8f36a; outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.managed-card { margin-bottom: 14px; }
+.card-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.host-pulse { width: 10px; height: 10px; margin-top: 5px; border-radius: 50%; background: #d8f36a; box-shadow: 0 0 0 5px #d8f36a1c; }
+.managed-status-card { margin-top: 14px; padding: 12px; border: 1px solid #3d4a36; border-radius: 10px; background: #20281e; }
+.managed-status-card p { margin: 0; color: #cbd5bf; white-space: pre-wrap; overflow-wrap: anywhere; }
+.managed-status-card button { width: 100%; margin-top: 10px; }
+.managed-list { list-style: none; margin: 10px 0 0; padding: 0; max-height: 150px; overflow-y: auto; }
+.managed-list li { margin-top: 7px; padding: 9px 10px; border: 1px solid #3a4937; border-radius: 9px; background: #182018; }
+.managed-list strong, .managed-list span { display: block; overflow-wrap: anywhere; }
+.managed-list p { margin: 5px 0 0; color: #ffd59e; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.managed-card details { margin-top: 14px; }
+.manual-card { padding: 0 16px; margin-top: 14px; }
+.manual-card details { margin: 0; padding: 14px 0; border: 0; }
+.manual-card summary { display: flex; align-items: center; gap: 9px; }
+.manual-card .section-kicker { margin: 0; }
+.hint { margin-top: 10px; }

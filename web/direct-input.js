@@ -6,12 +6,14 @@ export class DirectInput {
   constructor({ surface, sink, send, ready, point, pasteFile = async () => false, notice = () => {} }) {
     Object.assign(this, { surface, sink, send, ready, point, pasteFile, notice });
     this.pressed = new Map(); this.composing = false; this.buttons = 0; this.selection = ''; this.handlers = [];
+    this.pendingWheel = null; this.wheelFrame = null; this.wheelFrameKind = null; this.lastWheel = 0;
     const on = (target, type, handler, options) => {
       target.addEventListener(type, handler, options); this.handlers.push(() => target.removeEventListener(type, handler, options));
     };
     on(surface, 'pointerdown', e => {
       if (!ready() || e.button > 2) return;
       const p = point(e); if (!p) return;
+      if (this.pendingWheel) this.flushWheel();
       e.preventDefault(); this.place(e.clientX, e.clientY); this.focus();
       surface.setPointerCapture(e.pointerId); this.buttons = e.buttons; this.lastPoint = p;
       send({ kind: 'pointer', phase: 'down', ...p, button: e.button, buttons: e.buttons, clicks: Math.min(3, Math.max(1, e.detail)), modifiers: modifiers(e) });
@@ -25,6 +27,7 @@ export class DirectInput {
     });
     on(surface, 'pointerup', e => {
       if (!ready() || e.button > 2) return;
+      if (this.pendingWheel) this.flushWheel();
       const p = point(e) || this.lastPoint; this.buttons = e.buttons;
       if (p) send({ kind: 'pointer', phase: 'up', ...p, button: e.button, buttons: e.buttons, clicks: Math.min(3, Math.max(1, e.detail)), modifiers: modifiers(e) });
     });
@@ -35,11 +38,33 @@ export class DirectInput {
       const p = point(e); if (!p) return;
       e.preventDefault();
       const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? surface.clientHeight : 1;
-      const bound = n => Math.max(-1500, Math.min(1500, n * scale));
-      send({ kind: 'wheel', ...p, dx: bound(e.deltaX), dy: bound(e.deltaY), modifiers: modifiers(e) });
+      const bound = n => Number.isFinite(n) ? Math.max(-1500, Math.min(1500, n * scale)) : 0;
+      const dx = bound(e.deltaX), dy = bound(e.deltaY), mods = modifiers(e);
+      if (!dx && !dy) return;
+      const now = performance.now();
+      if (!this.pendingWheel && now - this.lastWheel >= 16) {
+        this.lastWheel = now;
+        send({ kind: 'wheel', ...p, dx, dy, modifiers: mods });
+        return;
+      }
+      if (this.pendingWheel && (this.pendingWheel.modifiers !== mods
+        || Math.abs(this.pendingWheel.dx + dx) > 1500
+        || Math.abs(this.pendingWheel.dy + dy) > 1500)) {
+        this.flushWheel();
+      }
+      if (this.pendingWheel) {
+        this.pendingWheel.x = p.x;
+        this.pendingWheel.y = p.y;
+        this.pendingWheel.dx += dx;
+        this.pendingWheel.dy += dy;
+      } else {
+        this.pendingWheel = { kind: 'wheel', ...p, dx, dy, modifiers: mods };
+      }
+      this.scheduleWheel();
     }, { passive: false });
     on(sink, 'keydown', e => {
       if (!ready() || this.composing || e.isComposing || e.keyCode === 229 || ['Process', 'Dead', 'Unidentified'].includes(e.key)) return;
+      if (this.pendingWheel) this.flushWheel();
       this.suppressCommit = null;
       // Local clipboard events provide text even on LAN HTTP. Never route a
       // paste shortcut to the owner's OS clipboard.
@@ -131,7 +156,40 @@ export class DirectInput {
     const allowed = /^(auto|default|none|pointer|text|vertical-text|crosshair|move|grab|grabbing|not-allowed|wait|progress|help|[nesw]{1,2}-resize|[ns]s?-resize|ew-resize|col-resize|row-resize|zoom-in|zoom-out)$/;
     this.surface.style.cursor = allowed.test(data.cursor) ? data.cursor : 'default';
   }
+  clearWheel() {
+    if (this.wheelFrame !== null) {
+      if (typeof cancelAnimationFrame === 'function' && this.wheelFrameKind === 'raf') cancelAnimationFrame(this.wheelFrame);
+      else clearTimeout(this.wheelFrame);
+      this.wheelFrame = null;
+      this.wheelFrameKind = null;
+    }
+    this.pendingWheel = null;
+  }
+  flushWheel() {
+    const pending = this.pendingWheel;
+    this.clearWheel();
+    if (!pending || !this.ready() || !pending.dx && !pending.dy) return;
+    this.lastWheel = performance.now();
+    this.send(pending);
+  }
+  scheduleWheel() {
+    if (this.wheelFrame !== null) return;
+    const run = () => {
+      this.wheelFrame = null;
+      this.wheelFrameKind = null;
+      this.flushWheel();
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      this.wheelFrameKind = 'raf';
+      this.wheelFrame = requestAnimationFrame(run);
+    } else {
+      this.wheelFrameKind = 'timeout';
+      this.wheelFrame = setTimeout(run, 16);
+      this.wheelFrame.unref?.();
+    }
+  }
   release() {
+    this.clearWheel();
     if (this.ready()) this.send({ kind: 'release' });
     this.pressed.clear(); this.buttons = 0; this.composing = false; this.suppressCommit = null; this.sink.value = '';
   }
